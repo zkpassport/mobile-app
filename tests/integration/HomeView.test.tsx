@@ -5,7 +5,7 @@ import { useParseDeepLinkParams } from "@/hooks/useParseDeepLinkParams"
 import { useSettings } from "@/context/SettingsContext"
 import { useWebSocket } from "@/context/WebSocketContext"
 import { useError } from "@/context/ErrorContext"
-import { useLocalSearchParams } from "expo-router"
+import { router, useLocalSearchParams } from "expo-router"
 import { checkVersions } from "@/lib"
 
 // Mock dependencies
@@ -32,6 +32,7 @@ jest.mock("expo-router", () => ({
     dismissAll: jest.fn(),
   },
   useLocalSearchParams: jest.fn(),
+  usePathname: () => "/",
   SplashScreen: {
     hideAsync: jest.fn(),
   },
@@ -39,8 +40,12 @@ jest.mock("expo-router", () => ({
 jest.mock("expo-font", () => ({
   useFonts: jest.fn(() => [true]),
 }))
+jest.mock("@/services/facematch/models", () => ({
+  prefetchFaceMatchModels: jest.fn(),
+  deleteUnpackedFaceMatchModels: jest.fn(),
+}))
 jest.mock("@/lib/noir", () => ({
-  prepareSrs: jest.fn(),
+  prefetchSrs: jest.fn(),
 }))
 jest.mock("@/lib", () => {
   const actual = jest.requireActual("@/lib")
@@ -52,7 +57,6 @@ jest.mock("@/lib", () => {
 jest.mock("@/lib/navigationState", () => ({
   getCurrentDeepLinkTopic: jest.fn().mockReturnValue(null),
   setCurrentDeepLinkTopic: jest.fn(),
-  isAccessRequestVisible: jest.fn().mockReturnValue(false),
 }))
 jest.mock("@/lib/permissions", () => ({
   checkCameraPermission: jest.fn().mockResolvedValue(true),
@@ -96,6 +100,7 @@ jest.mock("lucide-react-native", () => ({
 
 // Mock all the view components
 jest.mock("@/components/PassportView", () => "PassportView")
+jest.mock("@/components/PassportView/IDPage", () => "IDPage")
 jest.mock("@/components/HomeEmptyView", () => "HomeEmptyView")
 jest.mock("@/components/UpdateModalView", () => {
   const React = require("react")
@@ -356,20 +361,32 @@ describe("HomeView Integration Tests", () => {
       mockUseParseDeepLinkParams.mockReturnValue(deepLinkParams)
 
       // Mock checkVersions to indicate SDK not supported
+      const sdkCheckResult = {
+        sdkVersion: "0.5.0",
+        sdkVersionSupported: false,
+        sdkVersionRangeSupported: { min: "0.10.0", max: "1.0.0" },
+      }
       mockCheckVersions.mockResolvedValue({
         appVersion: undefined,
-        sdkVersion: {
-          sdkVersion: "0.5.0",
-          sdkVersionSupported: false,
-          sdkVersionRangeSupported: { min: "0.10.0", max: "1.0.0" },
-        },
+        sdkVersion: sdkCheckResult,
       })
 
-      const { getByTestId } = render(<HomeView />)
+      const { getByTestId, rerender } = render(<HomeView />)
 
+      // The flow stores the check result in the URL params; the modal is driven by them
       await waitFor(() => {
-        expect(getByTestId("incompatible-sdk-modal")).toBeTruthy()
+        expect(router.setParams).toHaveBeenCalledWith({
+          sdkVersionCheckResult: JSON.stringify(sdkCheckResult),
+        })
       })
+
+      // Simulate the router applying the params
+      mockUseLocalSearchParams.mockReturnValue({
+        sdkVersionCheckResult: JSON.stringify(sdkCheckResult),
+      })
+      rerender(<HomeView />)
+
+      expect(getByTestId("incompatible-sdk-modal")).toBeTruthy()
 
       // Verify checkVersions was called
       expect(mockCheckVersions).toHaveBeenCalledWith(
@@ -380,6 +397,54 @@ describe("HomeView Integration Tests", () => {
         0,
         "0.5.0",
       )
+    })
+  })
+
+  describe("request arriving before the user has an ID", () => {
+    it("hands the request to the scanner context once, without waiting for an ID", async () => {
+      const deepLinkParams = {
+        domain: "demo.zkpassport.id",
+        topic: "held-topic",
+        query: { age: { gte: 18 } },
+        service: { name: "Test Service" },
+        pubkey: "test-pubkey",
+        mode: "fast" as const,
+        sdkVersion: "0.11.0",
+        timestamp: 1762183034,
+        devMode: false,
+      }
+      const handleScannedCode = jest.fn()
+      let codeScanHandled = false
+      const { useQRScanner } = jest.requireMock("@/context/QRScannerContext")
+      useQRScanner.mockReturnValue({
+        isScanning: false,
+        handleScannedCode,
+        isCodeScanHandled: () => codeScanHandled,
+        setCodeScanHandled: (handled: boolean) => {
+          codeScanHandled = handled
+        },
+      })
+      mockUseParseDeepLinkParams.mockReturnValue(deepLinkParams)
+
+      const { rerender } = render(<HomeView />)
+
+      await waitFor(() =>
+        expect(handleScannedCode).toHaveBeenCalledWith(deepLinkParams, "deeplink"),
+      )
+
+      const passport = { mrz: "mock-mrz" }
+      mockUseSettings.mockReturnValue({
+        currentPassport: passport,
+        settings: { passports: [{ id: "p1" }] },
+        passports: { p1: passport },
+        passportsLoaded: true,
+        failedToLoadPassport: false,
+        neededToResetSettings: false,
+      })
+      rerender(<HomeView />)
+
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      expect(handleScannedCode).toHaveBeenCalledTimes(1)
     })
   })
 })

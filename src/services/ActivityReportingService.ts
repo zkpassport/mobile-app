@@ -1,3 +1,5 @@
+import type { BoundData } from "@zkpassport/utils"
+
 import { DASHBOARD_API_URL } from "@/lib/constants"
 
 const ACTIVITY_ENDPOINT = `${DASHBOARD_API_URL}/public/activity`
@@ -11,9 +13,12 @@ export interface ActivityInput {
   domain: string
   status: ActivityStatus
   scope?: string
+  policyId?: string
   errorCode?: string
   durationMs?: number
+  circuitVersion?: string
   devMode?: boolean
+  boundData?: BoundData
 }
 
 export async function reportActivity(input: ActivityInput): Promise<void> {
@@ -29,9 +34,12 @@ export async function reportActivity(input: ActivityInput): Promise<void> {
           domain: input.domain,
           status: input.status,
           scope: input.scope,
+          policyId: input.policyId,
           errorCode: input.errorCode,
           durationMs: input.durationMs,
+          circuitVersion: input.circuitVersion,
           devMode: input.devMode,
+          boundData: input.boundData,
         }),
         signal: controller.signal,
       })

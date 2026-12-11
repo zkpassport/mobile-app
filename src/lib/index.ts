@@ -1,3 +1,4 @@
+import { isMeetingMinVersion } from "./version"
 import { intervalToDuration } from "date-fns"
 import { Buffer } from "buffer/"
 import {
@@ -10,8 +11,8 @@ import {
   withRetry,
 } from "@zkpassport/utils"
 import { poseidon2Hash } from "@zkpassport/poseidon2"
-import { PassportViewModel } from "@zkpassport/utils"
-import { Alert, Platform } from "react-native"
+import { isAadhaarPassport, PassportViewModel } from "@zkpassport/utils"
+import { Alert, Linking, Platform } from "react-native"
 import * as Device from "expo-device"
 import i18n from "@/i18n/i18n"
 import { enGB, fr } from "date-fns/locale"
@@ -20,11 +21,12 @@ import { API_URL, COUNTRIES_ALPHA_2_TO_NAME } from "./constants"
 import { AuthorityKeyIdentifier, PrivateKeyUsagePeriod } from "@peculiar/asn1-x509"
 import { AsnParser } from "@peculiar/asn1-schema"
 import { TFunction } from "i18next"
-import AsyncStorage from "@react-native-async-storage/async-storage"
+import { getDeviceUuid } from "./deviceUuid"
 import { sha256 } from "@noble/hashes/sha2.js"
-import { bytesToHex } from "@noble/hashes/utils.js"
+import { hmac } from "@noble/hashes/hmac.js"
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js"
 import { router } from "expo-router"
-import * as FileSystem from "expo-file-system"
+import * as FileSystem from "expo-file-system/legacy"
 
 export function getMRZDate(date: string, thresholdYear: Date = new Date()): Date {
   if (date.length !== 6) {
@@ -160,12 +162,7 @@ export async function sendAnonymousMetadata(
   memoryTooLow: boolean = false,
   includeSignerInfo: boolean = false,
 ) {
-  // Get the device uuid
-  // TODO: Should this use the getOrCreateUuid function?
-  const deviceUuid = await AsyncStorage.getItem("deviceUuid")
-  if (!deviceUuid) {
-    console.log("Device UUID not found")
-  }
+  const deviceUuid = await getDeviceUuid()
 
   const exportableSOD = passport.sod.getExportableSOD()
   let notBefore: number | undefined
@@ -325,7 +322,10 @@ export function getGender(gender: string) {
 }
 
 export function getCountryNameAlpha2(alpha2: ExtendedAlpha2Code) {
-  return COUNTRIES_ALPHA_2_TO_NAME[i18n.language as "en" | "fr"][alpha2]
+  const names =
+    COUNTRIES_ALPHA_2_TO_NAME[i18n.language as keyof typeof COUNTRIES_ALPHA_2_TO_NAME] ??
+    COUNTRIES_ALPHA_2_TO_NAME.en
+  return names[alpha2]
 }
 
 export function needsLowMemoryProver(circuitSize: number) {
@@ -376,15 +376,7 @@ export async function checkRAMAndWarnUser(t: TFunction): Promise<{ proceed: bool
   }
 }
 
-export function isMeetingMinVersion(version: string, minVersion: string) {
-  const [major, minor, patch] = version.split(".").map(Number)
-  const [minMajor, minMinor, minPatch] = minVersion.split(".").map(Number)
-  return (
-    major > minMajor ||
-    (major === minMajor && minor > minMinor) ||
-    (major === minMajor && minor === minMinor && patch >= minPatch)
-  )
-}
+export { isMeetingMinVersion }
 
 export function isValidBase64Image(image: any) {
   return (
@@ -403,7 +395,8 @@ export type UpdateCheckResult = {
 export type SDKVersionCheckResult = {
   sdkVersion: string
   sdkVersionSupported: boolean
-  sdkVersionRangeSupported: {
+  // The API omits the range when it has no entry for this app version.
+  sdkVersionRangeSupported?: {
     min: string
     max?: string
   }
@@ -481,14 +474,28 @@ export async function checkVersions(
   }
 }
 
+export function requiresAppUpdate(sdkInfo: SDKVersionCheckResult) {
+  const max = sdkInfo.sdkVersionRangeSupported?.max
+  return !!max && isMeetingMinVersion(sdkInfo.sdkVersion, max)
+}
+
+export function openAppStore() {
+  Linking.openURL(
+    Platform.OS === "ios"
+      ? "https://apps.apple.com/app/zkpassport/id6477371975"
+      : "https://play.google.com/store/apps/details?id=app.zkpassport.zkpassport",
+  )
+}
+
 export const handleIncorrectSDKVersion = (sdkInfo: SDKVersionCheckResult) => {
-  if (sdkInfo.sdkVersionRangeSupported.max) {
+  const range = sdkInfo.sdkVersionRangeSupported
+  if (requiresAppUpdate(sdkInfo)) {
     console.warn(
-      `SDK version not supported. The website you are trying to connect to is using version ${sdkInfo.sdkVersion} while the currently installed ZKPassport app requires version ${sdkInfo.sdkVersionRangeSupported.min} up to ${sdkInfo.sdkVersionRangeSupported.max}. Please update your app to the latest version.`,
+      `SDK version not supported. The website you are trying to connect to is using version ${sdkInfo.sdkVersion} while the currently installed ZKPassport app requires version ${range?.min} up to ${range?.max}. Please update your app to the latest version.`,
     )
   } else {
     console.warn(
-      `SDK version not supported. The website you are trying to connect to is using version ${sdkInfo.sdkVersion} while the currently installed ZKPassport app requires version ${sdkInfo.sdkVersionRangeSupported.min} or higher. The website is not up to date, you can contact their support to ask them to make the update.`,
+      `SDK version not supported. The website you are trying to connect to is using version ${sdkInfo.sdkVersion} while the currently installed ZKPassport app requires version ${range?.min} or higher. The website is not up to date, you can contact their support to ask them to make the update.`,
     )
   }
 
@@ -590,7 +597,35 @@ export function increaseVersionMajor(version: string, increment = 1): string {
   return `${major + increment}.${minor}.${patch}`
 }
 
+let cameraReadIdKey: Uint8Array | null = null
+
+/** Set once the master key is known: camera-read IDs' storage keys are derived under it */
+export function setCameraReadIdKey(masterKey: string) {
+  cameraReadIdKey = sha256(utf8ToBytes(`zkpassport/camera-read-id/${masterKey}`))
+}
+
+/**
+ * A camera-read ID's storage key: its MRZ under a key only this device's master key gives, so the
+ * stored key can't be checked against a guessed MRZ, as a plain hash of it could
+ */
+export function cameraReadStorageId(mrz: string): string {
+  if (!cameraReadIdKey) throw new Error("The master key is needed to store a camera-read ID")
+  return bytesToHex(hmac(sha256, cameraReadIdKey, utf8ToBytes(mrz)))
+}
+
 export function getPassportUniqueId(passport: PassportViewModel) {
+  // An Aadhaar's MRZ carries the QR code's signing date, so a newer QR code of the same person
+  // would read as another ID: its photo, which stays the same, keys it instead
+  if (isAadhaarPassport(passport)) {
+    const photoHash = passport.dataGroups.find((dg) => dg.groupNumber === 2)?.hash ?? []
+    return bytesToHex(sha256(Uint8Array.from(photoHash)))
+  }
+  // A passport read by camera has no SOD: its storage key was derived from its MRZ when it was
+  // read. A record from before that keeps the plain hash of its MRZ it is stored under.
+  if (!passport.sod) {
+    const { storageId } = passport as PassportViewModel & { storageId?: string }
+    return storageId ?? bytesToHex(sha256(utf8ToBytes(passport.mrz)))
+  }
   return bytesToHex(sha256(passport.sod.signerInfo.signature.toUInt8Array()))
 }
 

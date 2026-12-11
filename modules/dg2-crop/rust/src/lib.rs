@@ -122,7 +122,7 @@ pub fn trim_white_border_base64(
     let img_bytes = general_purpose::STANDARD.decode(base64_input)?;
 
     // Try to load image from bytes
-    // First try standard image formats, then fall back to JPEG2000 if that fails
+    // First try JPEG and PNG, then fall back to JPEG2000 if that fails
     let dyn_img: DynamicImage = match image::load_from_memory(&img_bytes) {
         Ok(img) => img,
         Err(_) => {

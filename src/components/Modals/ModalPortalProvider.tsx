@@ -8,7 +8,7 @@ import {
   Pressable,
   Platform,
 } from "react-native"
-import { useFocusEffect } from "@react-navigation/native"
+import { useFocusEffect } from "expo-router"
 
 export interface OverlayConfig {
   /** Whether to show the overlay backdrop. Default: true */
@@ -239,32 +239,10 @@ export const ModalPortalProvider: React.FC<ModalPortalProviderProps> = ({ childr
       onRequestClose?: () => void,
       overlayConfig?: OverlayConfig,
     ) => {
-      setModals((prev) => {
-        // Check if modal already exists
-        const existingIndex = prev.findIndex((m) => m.id === id)
-        if (existingIndex >= 0) {
-          // Don't update if the modal is closing
-          if (prev[existingIndex].isClosing) {
-            return prev
-          }
-          // Update existing modal
-          const updated = [...prev]
-          updated[existingIndex] = {
-            id,
-            content,
-            animationType,
-            onRequestClose,
-            overlayConfig,
-            isClosing: false,
-          }
-          return updated
-        }
-        // Add new modal
-        return [
-          ...prev,
-          { id, content, animationType, onRequestClose, overlayConfig, isClosing: false },
-        ]
-      })
+      setModals((prev) => [
+        ...prev,
+        { id, content, animationType, onRequestClose, overlayConfig, isClosing: false },
+      ])
     },
     [],
   )
@@ -326,18 +304,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   portalContainer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     zIndex: 9999,
     elevation: 9999,
   },
   modalContainer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   contentContainer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
 })
 

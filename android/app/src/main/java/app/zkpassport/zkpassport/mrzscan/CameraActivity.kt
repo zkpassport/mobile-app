@@ -25,7 +25,6 @@ import android.util.Log
 import android.view.WindowManager
 import androidx.appcompat.app.AppCompatActivity
 
-import org.jmrtd.lds.icao.MRZInfo
 
 import app.zkpassport.zkpassport.R
 
@@ -164,16 +163,6 @@ class CameraActivity : AppCompatActivity(), CameraMLKitFragment.CameraMLKitCallb
     }
 
     /**
-     * Reset the scan timeout timer - called when a valid MRZ frame is detected
-     * This ensures the timeout only triggers after 60 seconds of no valid frames
-     */
-    private fun resetScanTimeout() {
-        cancelScanTimeout()
-        startScanTimeout()
-        debug("Reset scan timeout - valid MRZ frame detected")
-    }
-
-    /**
      * Handle scan timeout - exit camera and return timeout result
      */
     private fun onScanTimeout() {
@@ -248,19 +237,12 @@ class CameraActivity : AppCompatActivity(), CameraMLKitFragment.CameraMLKitCallb
         debug("""
                 MRZ Scan Configuration:
                 - Preprocessing: ${MRZScanConfig.enablePreprocessing}
-                - Multi-frame: ${MRZScanConfig.enableMultiFrame}
-                - Advanced correction: ${MRZScanConfig.enableAdvancedCorrection}
                 - ML Kit alternation: ${MRZScanConfig.enableMLKitAlternation}
-                - Min confidence: ${MRZScanConfig.minConfidence}
-                - Max frames: ${MRZScanConfig.maxProcessingFrames}
                 - Debug view: ${MRZScanConfig.showDebugImageView}
                 - Debug logging: ${MRZScanConfig.enableDebugLogging}
                 - Image rotation: ${MRZScanConfig.imageRotation}°
-                - Use highest resolution: ${MRZScanConfig.useHighestAvailableResolution}
                 - Camera resolution: ${MRZScanConfig.cameraResolutionWidth}x${MRZScanConfig.cameraResolutionHeight}
-                - Max resolution: ${MRZScanConfig.maxCameraResolutionWidth}x${MRZScanConfig.maxCameraResolutionHeight}
                 - Keep screen awake: ${MRZScanConfig.keepScreenAwake}
-                - Haptic feedback: ${MRZScanConfig.enableHapticFeedback}
                 - MRZ overlay: ${MRZScanConfig.enableMRZOverlay}
                 - Overlay text size: ${MRZScanConfig.overlayTextSize}sp
                 - Show placeholder: ${MRZScanConfig.showPlaceholderMRZ}
@@ -276,12 +258,10 @@ class CameraActivity : AppCompatActivity(), CameraMLKitFragment.CameraMLKitCallb
         finish()
     }
 
-    override fun onPassportRead(mrz: String, confidence: Float) {
-        debug("MRZ read with confidence: ${(confidence * 100).toInt()}%")
+    override fun onPassportRead(mrz: String) {
         mrzDetected = true
         val intent = Intent()
         intent.putExtra(IntentData.KEY_MRZ, mrz)
-        intent.putExtra(IntentData.KEY_CONFIDENCE, confidence)
         setResult(Activity.RESULT_OK, intent)
         processing = false
         cleanupScreenWakeLock()
@@ -306,13 +286,6 @@ class CameraActivity : AppCompatActivity(), CameraMLKitFragment.CameraMLKitCallb
     override fun onProcessingUpdate(status: String) {
         debug("Processing status: $status")
         // Could update UI with processing status if needed
-    }
-
-    override fun onScanProgress(currentFrames: Int, requiredFrames: Int) {
-        // Every time we see a valid frame, reset the timeout
-        if (currentFrames > 0) {
-            resetScanTimeout()
-        }
     }
 
     override fun onDestroy() {

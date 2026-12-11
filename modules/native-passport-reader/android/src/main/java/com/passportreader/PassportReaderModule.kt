@@ -28,6 +28,7 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 
 import net.sf.scuba.smartcards.CardFileInputStream
 import net.sf.scuba.smartcards.CardService
+import net.sf.scuba.smartcards.CardServiceException
 
 import org.jmrtd.BACKey
 import org.jmrtd.BACKeySpec
@@ -84,6 +85,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.Vibrator
 import android.os.VibrationEffect
 import android.content.Context
@@ -99,6 +101,17 @@ import com.google.gson.Gson
  * for a new tag detection (user needs to reposition phone).
  */
 class TagLostNeedRedetectionException(message: String) : IOException(message)
+
+/** The chip refused the access key, so the MRZ it was built from is wrong. */
+class InvalidMrzKeyException(cause: Exception) :
+    Exception("Authentication failed. Please verify MRZ data (document number, birth date, expiry date).", cause)
+
+/** Status words a chip answers with when it refuses the access key in PACE or BAC. */
+private val KEY_REFUSED_STATUS_WORDS = setOf(0x6300, 0x6982, 0x6985)
+
+/** A lost connection or a timeout has no status word, so it never counts as a refused key. */
+private fun isKeyRefused(error: Exception) =
+    error is CardServiceException && error.sw in KEY_REFUSED_STATUS_WORDS
 
 class PassportReaderModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext), LifecycleEventListener, RetryEventListener {
@@ -129,6 +142,8 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
         private const val NFC_TIMEOUT_INITIAL = 8000   // 8 seconds initial (faster failure detection)
         private const val NFC_TIMEOUT_EXTENDED = 15000 // 15 seconds for complex operations
         private const val NFC_TIMEOUT_MAX = 20000      // 20 seconds maximum after retries
+        // After many tries with a wrong MRZ, a chip can slow down on purpose and take over 10 s to answer PACE.
+        private const val NFC_TIMEOUT_PACE = 30000
         private const val WATCHDOG_REFRESH_INTERVAL = 100L // 100ms
         private const val MAX_WATCHDOG_RUNTIME = 25000L // 25 seconds (reduced from 30)
         private const val TECHNOLOGY_ISO_DEP = 3
@@ -136,6 +151,10 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
         // Reduced retry delays for faster UX
         private const val CONNECTION_RECOVERY_DELAY = 500L // Reduced from 1500ms
         private const val FAST_RETRY_DELAY = 200L      // Very fast retry for transient errors
+
+        // While the reader waits for the ID to be tapped again, the scan stays open
+        // and the app cannot start a new one. A user who walks away must not keep it open.
+        private const val RETAG_TIMEOUT_MS = 30000L
 
         // Circuit breaker configuration
         private const val CIRCUIT_BREAKER_FAILURE_THRESHOLD = 3
@@ -205,6 +224,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
     private var readTask: ReadTask? = null
     private var watchdogHandler: Handler? = null
     private var watchdogThread: HandlerThread? = null
+    private var lastPhase = "IDLE"
     private var watchdogRunnable: WatchdogRefresher? = null
     private val isReading = AtomicBoolean(false)
 
@@ -237,10 +257,12 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
         val useExponentialBackoff: Boolean, 
         val allowConnectionRecovery: Boolean
     ) {
-        CRITICAL(true, false, true, true),      // Authentication, COM, SOD - most important
+        CRITICAL(true, false, true, true),      // Service open, applet selection, SOD - most important
         STANDARD(false, false, true, true),     // DG1, DG2 - required data groups
         OPTIONAL(false, true, false, false),    // Optional data groups - fast fail
-        CONNECTION(true, false, true, true)     // Connection establishment - foundational
+        CONNECTION(true, false, true, true),    // Connection establishment - foundational
+        BAC(true, false, true, true),           // A refused key is never retried
+        PACE(true, false, true, true)           // A refused key or a timed-out try is never retried
     }
 
     // RetryEventListener implementation for UI feedback
@@ -285,6 +307,12 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
 
     init {
         Security.insertProviderAt(BouncyCastleProvider(), 1)
+        // Keystore keys must still reach Android's own provider first. Otherwise a key that Android
+        // invalidated fails with a SpongyCastle error that hides why, and secure storage can't recover.
+        Security.getProvider("AndroidKeyStoreBCWorkaround")?.let {
+            Security.removeProvider(it.name)
+            Security.insertProviderAt(it, 1)
+        }
         reactContext.addLifecycleEventListener(this)
         readingStrategy.setRetryEventListener(this)
     }
@@ -308,10 +336,19 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
         try {
             Log.d(TAG, "Cancel requested")
             isReading.set(false)
+            // Reject and reset first. Closing a hung chip can block for seconds, and
+            // the app cannot start a new scan until the scan is rejected.
+            rejectScan(E_SCAN_CANCELED, "Scan was canceled")
+            scanPromise = null
+            opts = null
+            val runningTask = readTask
+            readTask = null
+            resetReconnectState()
+            resetDataGroupCache()
             
             // Disable Reader Mode first
             val mNfcAdapter = NfcAdapter.getDefaultAdapter(reactContext)
-            currentActivity?.let { activity ->
+            reactApplicationContext.currentActivity?.let { activity ->
                 try {
                     // Check if activity is still valid before trying to disable Reader Mode
                     if (!activity.isDestroyed && !activity.isFinishing) {
@@ -329,7 +366,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
             stopWatchdog()
             stopPulsingVibration()
             
-            readTask?.let { task ->
+            runningTask?.let { task ->
                 // Cancel the AsyncTask first
                 task.cancel(true)
                 
@@ -340,15 +377,6 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
                     Log.w(TAG, "Error during cleanup: ${exceptionStack(e)}")
                 }
             }
-            
-            // Immediately reject any pending scan promise
-            scanPromise?.reject(E_SCAN_CANCELED, "Scan was canceled")
-            
-            // Reset state immediately (without trying to disable Reader Mode again)
-            isReading.set(false)
-            scanPromise = null
-            opts = null
-            readTask = null
             
             promise.resolve(null)
         } catch (e: Exception) {
@@ -382,13 +410,14 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
 
         this.opts = opts
         this.scanPromise = promise
+        lastPhase = "SCAN_REQUESTED"
         isReading.set(true)
         resetCircuitBreaker() // Reset circuit breaker for each new scan
         resetReconnectState() // Reset reconnect state for new scan
         resetDataGroupCache() // Reset data group cache for new scan
         
         // Enable Reader Mode immediately when scan is requested
-        currentActivity?.let { activity ->
+        reactApplicationContext.currentActivity?.let { activity ->
             val flags = NfcAdapter.FLAG_READER_NFC_A or 
                        NfcAdapter.FLAG_READER_NFC_B or 
                        NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK or
@@ -423,7 +452,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
     fun goToNfcSetting(promise: Promise) {
         try {
             Log.d(TAG, "goToNfcSetting")
-            val currentActivity = currentActivity
+            val currentActivity = reactApplicationContext.currentActivity
             if (currentActivity == null) {
                 promise.reject("NO_ACTIVITY", "No current activity available")
                 return
@@ -450,7 +479,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
         
         // Disable Reader Mode when resetting state (only if activity is still valid)
         val mNfcAdapter = NfcAdapter.getDefaultAdapter(reactContext)
-        currentActivity?.let { activity ->
+        reactApplicationContext.currentActivity?.let { activity ->
             try {
                 // Check if activity is still valid before trying to disable Reader Mode
                 if (!activity.isDestroyed && !activity.isFinishing) {
@@ -634,6 +663,15 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
     private var isWaitingForTagReconnect = false
     private var reconnectAttemptCount = 0
     private val maxReconnectAttempts = 3
+    private val retagTimeoutHandler = Handler(Looper.getMainLooper())
+    private val retagTimeout = Runnable {
+        Log.w(TAG, "ID not tapped again within ${RETAG_TIMEOUT_MS}ms - failing scan")
+        vibratePattern(VibrationPattern.ERROR)
+        rejectScan(E_SCAN_FAILED_DISCONNECT,
+            "Lost connection to passport chip and it was not tapped again in time. Please try the scan again.")
+        eventMessageEmitter("CONNECTION_LOST_MAX_RETRIES")
+        resetState()
+    }
     
     // MARK: - Data Group Caching for Connection Recovery
     // Cache successfully read data groups to avoid re-reading them on reconnection
@@ -658,6 +696,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
         
         reconnectAttemptCount++
         isWaitingForTagReconnect = true
+        retagTimeoutHandler.postDelayed(retagTimeout, RETAG_TIMEOUT_MS)
         
         Log.i(TAG, "Connection lost: $reason - waiting for tag re-detection (attempt $reconnectAttemptCount/$maxReconnectAttempts)")
         
@@ -697,6 +736,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
      * Reset reconnect state - called when starting a new scan or after successful read
      */
     private fun resetReconnectState() {
+        retagTimeoutHandler.removeCallbacks(retagTimeout)
         isWaitingForTagReconnect = false
         reconnectAttemptCount = 0
     }
@@ -769,7 +809,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
     override fun onHostResume() {
         Log.d(TAG, "onHostResume - checking if Reader Mode needs restoration")
         val mNfcAdapter = NfcAdapter.getDefaultAdapter(reactContext) ?: return
-        val activity = currentActivity ?: return
+        val activity = reactApplicationContext.currentActivity ?: return
 
         // Only re-enable Reader Mode if we have an active scan and it's not already active
         // This handles cases where the app was paused during scanning
@@ -807,7 +847,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
         if (scanPromise == null || !isReading.get()) {
             // No active scan, safe to disable Reader Mode
             val mNfcAdapter = NfcAdapter.getDefaultAdapter(reactContext)
-            currentActivity?.let { activity ->
+            reactApplicationContext.currentActivity?.let { activity ->
                 try {
                     // Check if activity is still valid before trying to disable Reader Mode
                     if (!activity.isDestroyed && !activity.isFinishing) {
@@ -833,7 +873,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
         
         // Always disable Reader Mode on destroy
         val mNfcAdapter = NfcAdapter.getDefaultAdapter(reactContext)
-        currentActivity?.let { activity ->
+        reactApplicationContext.currentActivity?.let { activity ->
             try {
                 // Check if activity is still valid before trying to disable Reader Mode
                 if (!activity.isDestroyed && !activity.isFinishing) {
@@ -850,10 +890,11 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
         // Critical cleanup
         stopWatchdog()
         stopPulsingVibration()
+        resetReconnectState()
         readTask?.cleanup()
         
         // Cancel any pending promises to prevent memory leaks
-        scanPromise?.reject(E_SCAN_CANCELED, "App destroyed during scan")
+        rejectScan(E_SCAN_CANCELED, "App destroyed during scan")
         
         // Reset state without trying to disable Reader Mode again (already done above)
         scanPromise = null
@@ -888,13 +929,14 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
                 eventMessageEmitter("WRONG_TAG_RETAG")
                 return
             }
-            scanPromise?.reject(E_SCAN_FAILED, "Detected tag does not support passport reading (IsoDep required)")
+            rejectScan(E_SCAN_FAILED, "Detected tag does not support passport reading (IsoDep required)")
             resetState()
             return
         }
 
         // If we were waiting for reconnect, log the recovery
         if (isWaitingForTagReconnect) {
+            retagTimeoutHandler.removeCallbacks(retagTimeout)
             Log.i(TAG, "Tag re-detected after connection loss - resuming scan (attempt $reconnectAttemptCount)")
             Log.i(TAG, "Will skip ${cachedDataGroupIds.size} already cached data groups")
             logCachedDataGroups()
@@ -938,7 +980,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
         } catch (e: Exception) {
             Log.e(TAG, "Error handling NFC tag: ${exceptionStack(e)}")
             vibratePattern(VibrationPattern.ERROR)
-            scanPromise?.reject(E_SCAN_FAILED, "Failed to initialize passport reading: ${e.message}")
+            rejectScan(E_SCAN_FAILED, "Failed to initialize passport reading: ${e.message}", e)
             resetState()
         }
     }
@@ -1013,6 +1055,8 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
 
         private var bitmap: Bitmap? = null
         private var authenticationSucceeded = false  // Track if auth was successful for early exit
+        // A card without BAC refuses a wrong key only in PACE, so a BAC failure after that still means a wrong MRZ.
+        private var paceRefusal: Exception? = null
         
         // Initialize from cache if available
         init {
@@ -1180,6 +1224,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
                     }
                 }
                 
+                val attemptStartedAt = System.currentTimeMillis()
                 try {
                     Log.d(TAG, "$operationName - attempt $attempts/$maxRetries")
                     operation()
@@ -1190,7 +1235,18 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
                     
                 } catch (e: Exception) {
                     lastException = e
-                    val exceptionType = readingStrategy.classifyException(e)
+                    val exceptionType = when {
+                        // Each try with a wrong key is one more failed try on the chip.
+                        (strategy == RetryStrategy.PACE || strategy == RetryStrategy.BAC) && isKeyRefused(e) ->
+                            NFCReadingStrategy.ExceptionType.NON_RETRYABLE
+                        // PACE already refused the key, so one BAC try is enough to confirm it.
+                        strategy == RetryStrategy.BAC && paceRefusal != null ->
+                            NFCReadingStrategy.ExceptionType.NON_RETRYABLE
+                        // Another try would wait the full time again, after a reconnect that restarts the chip.
+                        strategy == RetryStrategy.PACE && System.currentTimeMillis() - attemptStartedAt >= NFC_TIMEOUT_PACE ->
+                            NFCReadingStrategy.ExceptionType.NON_RETRYABLE
+                        else -> readingStrategy.classifyException(e)
+                    }
                     
                     Log.w(TAG, "$operationName failed on attempt $attempts: ${e.message} (type: $exceptionType)")
                     readingStrategy.reportFailure(e, operationName, strategy.isOptional)
@@ -1373,21 +1429,33 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
                 
                 // Step 2: If PACE info was found, attempt PACE authentication with retries
                 if (paceInfo != null) {
+                    val timeoutBeforePace = isoDep.timeout
                     try {
                         performOperationWithEnhancedRetry({
+                            // Set on every try, because the retry logic changes the timeout between tries.
+                            try {
+                                isoDep.timeout = NFC_TIMEOUT_PACE
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Failed to set PACE timeout: ${e.message}")
+                            }
                             service.doPACE(bacKey, paceInfo!!.objectIdentifier, PACEInfo.toParameterSpec(paceInfo!!.parameterId))
-                        }, "PACE authentication", RetryStrategy.CRITICAL, isoDep)
+                        }, "PACE authentication", RetryStrategy.PACE, isoDep)
                         paceSucceeded = true
                         authenticationSucceeded = true
                         Log.w(TAG, "PACE succeeded")
                         // Continue pulsing - no specific haptic for auth success
                         eventMessageEmitter("PACE_SUCCEEDED")
+                    } catch (tagLostEx: TagLostNeedRedetectionException) {
+                        // BAC can't run without the card either, so go straight to the re-tap flow.
+                        throw tagLostEx
                     } catch (e: Exception) {
                         Log.w(TAG, "PACE authentication failed after retries: ${e.message}")
                         eventMessageEmitter("PACE_FAILED")
                         paceSucceeded = false
+                        if (isKeyRefused(e)) paceRefusal = e
                         // PACE failure is not fatal - we'll try BAC
                     }
+                    isoDep.timeout = timeoutBeforePace
                 } else {
                     Log.w(TAG, "PACE not supported by document - will try BAC")
                     eventMessageEmitter("PACE_NOT_SUPPORTED")
@@ -1409,18 +1477,19 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
                         try {
                             performOperationWithEnhancedRetry({
                                 service.doBAC(bacKey)
-                            }, "BAC authentication", RetryStrategy.CRITICAL, isoDep)
+                            }, "BAC authentication", RetryStrategy.BAC, isoDep)
                             authenticationSucceeded = true
                             // Continue pulsing - no specific haptic for auth success
                             eventMessageEmitter("BAC_SUCCEEDED")
                         } catch (bacError: Exception) {
-                            // BAC failed - this is likely a credential issue
                             Log.e(TAG, "BAC authentication failed: ${bacError.message}")
                             eventMessageEmitter("BAC_FAILED")
                             authenticationSucceeded = false
                             vibratePattern(VibrationPattern.ERROR)
-                            // Re-throw with more informative message
-                            throw IOException("Authentication failed. Please verify MRZ data (document number, birth date, expiry date).", bacError)
+                            // Without a refusal, keep the real error, so a lost tag can still be tapped again.
+                            val refusal = if (isKeyRefused(bacError)) bacError else paceRefusal
+                            if (refusal != null) throw InvalidMrzKeyException(refusal)
+                            throw bacError
                         }
                     }
                 }
@@ -1649,7 +1718,8 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
                         5 -> DG5File(dgIn).encoded
                         6 -> DG6File(dgIn).encoded
                         7 -> DG7File(dgIn).encoded
-                        11 -> DG11File(dgIn).encoded
+                        // As read: the SOD hashes these bytes, and parsing and re-encoding DG11 can change them
+                        11 -> dgIn.readBytes()
                         12 -> DG12File(dgIn).encoded
                         14 -> DG14File(dgIn).encoded
                         15 -> DG15File(dgIn).encoded
@@ -1686,8 +1756,9 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
 
         override fun onCancelled(result: Exception?) {
             super.onCancelled(result)
+            // A cancelled read must not reset the module. Whoever cancelled it already
+            // set the state, and a newer scan may be running.
             cleanup()
-            resetState()
         }
 
         private fun indexOf(outerArray: ByteArray, smallerArray: ByteArray): Int {
@@ -1723,8 +1794,8 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
                         // Max attempts reached - fail the scan
                         Log.w(TAG, "Max re-detection attempts reached - failing scan")
                         vibratePattern(VibrationPattern.ERROR)
-                        scanPromise?.reject(E_SCAN_FAILED_DISCONNECT, 
-                            "Lost connection to passport chip after multiple attempts. Please try the scan again.")
+                        rejectScan(E_SCAN_FAILED_DISCONNECT,
+                            "Lost connection to passport chip after multiple attempts. Please try the scan again.", result)
                         eventMessageEmitter("CONNECTION_LOST_MAX_RETRIES")
                         resetState()
                         return
@@ -1735,10 +1806,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
                 
                 // Provide more specific error codes and messages
                 val errorMessage = result.message ?: "Unknown error"
-                val isAuthError = errorMessage.lowercase().let { 
-                    it.contains("authentication") || it.contains("bac") || 
-                    it.contains("pace") || it.contains("mrz") 
-                }
+                val isAuthError = result is InvalidMrzKeyException
                 val isConnectionError = result is IOException || errorMessage.lowercase().let {
                     it.contains("connection") || it.contains("lost") || 
                     it.contains("disconnect") || it.contains("tag")
@@ -1746,7 +1814,7 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
                 
                 when {
                     isAuthError -> {
-                        scanPromise?.reject(E_SCAN_FAILED_AUTH, "Authentication failed. Please verify document details (number, birth date, expiry date).")
+                        rejectScan(E_SCAN_FAILED_AUTH, "Authentication failed. Please verify document details (number, birth date, expiry date).", result)
                         eventMessageEmitter("AUTH_FAILED")
                     }
                     isConnectionError -> {
@@ -1755,11 +1823,11 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
                             Log.d(TAG, "Connection error - waiting for tag re-detection")
                             return
                         }
-                        scanPromise?.reject(E_SCAN_FAILED_DISCONNECT, "Lost connection to passport chip. Please hold the phone steady and try again.")
+                        rejectScan(E_SCAN_FAILED_DISCONNECT, "Lost connection to passport chip. Please hold the phone steady and try again.", result)
                         eventMessageEmitter("CONNECTION_LOST")
                     }
                     else -> {
-                        scanPromise?.reject(E_SCAN_FAILED, "Scan failed: $errorMessage")
+                        rejectScan(E_SCAN_FAILED, "Scan failed: $errorMessage", result)
                     }
                 }
 
@@ -1937,7 +2005,19 @@ class PassportReaderModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
+    private fun failureInfo(cause: Throwable?): WritableMap = Arguments.createMap().apply {
+        putString("phase", lastPhase)
+        cause?.let { putString("error_class", it.javaClass.simpleName) }
+    }
+
+    private fun rejectScan(code: String, message: String, cause: Throwable? = null) {
+        scanPromise?.reject(code, message, cause, failureInfo(cause))
+    }
+
     private fun eventMessageEmitter(message: String) {
+        // Only the start of a step sets the phase. A failure event sent just before the
+        // reject, or a connection recovery, would otherwise hide the step that failed.
+        if (message.endsWith("_STARTED") && message != "CONNECTION_RECOVERY_STARTED") lastPhase = message
         if (reactContext.hasActiveCatalystInstance()) {
             reactContext
                 .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)

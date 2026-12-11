@@ -5,7 +5,7 @@ export { default } from "./src/Dg2CropModule"
 /**
  * Trim white borders from a base64-encoded DG2 image
  * Automatically handles data URI prefixes (e.g., "data:image/jpeg;base64,")
- * Supports standard image formats (JPEG, PNG, etc.) and JPEG2000
+ * Supports JPEG, PNG and JPEG2000
  * @param base64Input Base64-encoded image string (with or without data URI prefix)
  * @param tolerance Tolerance for white-ish pixels (0-255, default 15)
  * @returns Promise resolving to cropped base64 image with original prefix restored

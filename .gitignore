@@ -31,7 +31,7 @@ credentials.json
 
 assets/circuits/
 
-# OpenCV-mobile framework (downloaded via scripts/setup-opencv-mobile.sh)
+# OpenCV-mobile framework, no longer used. Older setups may still have a downloaded copy.
 ios/Frameworks/opencv2.framework/
 
 # Ignored folders
@@ -65,5 +65,11 @@ firebase-privateKey.json
 google-services.json
 .cargo
 
-**/*srs_21.local
 .kotlin
+
+# Built by scripts/build-openssl-ios.sh (static libcrypto)
+ios/PassportReader/OpenSSL.xcframework/
+
+# App Clip FFI static libs are committed and required by the build (EAS/tar honor .gitignore, so *.a would drop them)
+!targets/clip/ZKPassportCore/ZKPassportCore.xcframework/ios-arm64/libzkpassport_ffi_device.a
+!targets/clip/ZKPassportCore/ZKPassportCore.xcframework/ios-arm64-simulator/libzkpassport_ffi_sim.a

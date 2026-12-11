@@ -19,7 +19,6 @@ class TesseractOcrEngine(private val context: Context) {
 
     data class RecognizedLine(
         val text: String,
-        val confidence: Float,
         // Kept for future use, not used in the current implementation
         // as there's no native way to get the bounding box from Tesseract
         val boundingBox: Rect?
@@ -123,10 +122,10 @@ class TesseractOcrEngine(private val context: Context) {
         }
     }
 
-    // Returns each line above the confidence level and their confidence
-    private fun getLinesAboveConfidence(minConfidence: Int): List<Pair<String, Float>> {
+    // Returns each line above the confidence level
+    private fun getLinesAboveConfidence(minConfidence: Int): List<String> {
         val api = tess ?: return emptyList()
-        val lines = mutableListOf<Pair<String, Float>>()
+        val lines = mutableListOf<String>()
     
         var iterator: com.googlecode.tesseract.android.ResultIterator? = null
         try {
@@ -157,7 +156,7 @@ class TesseractOcrEngine(private val context: Context) {
                         // Add the line if it's above the confidence threshold
                         val confidence = iterator.confidence(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
                         if (confidence >= minConfidence && text.isNotEmpty()) {
-                            lines.add(Pair(text, confidence / 100f))
+                            lines.add(text)
                         }
                     }
 
@@ -213,8 +212,7 @@ class TesseractOcrEngine(private val context: Context) {
             val results = mutableListOf<RecognizedLine>()
             lines.forEach { line ->
                 // For MRZ, we don't have individual line bounding boxes easily accessible
-                // We'll use the mean confidence for all lines
-                results.add(RecognizedLine(line.first, line.second, null))
+                results.add(RecognizedLine(line, null))
             }
 
             results

@@ -5,8 +5,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.ImageFormat
+import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
@@ -19,33 +18,27 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
 import android.widget.Toast
 import androidx.camera.core.*
-import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.lifecycle.ProcessCameraProvider
 import android.content.ComponentCallbacks2
 import androidx.camera.view.PreviewView
 import androidx.cardview.widget.CardView
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.LifecycleOwner
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.common.util.concurrent.ListenableFuture
-import org.jmrtd.lds.icao.MRZInfo
 import app.zkpassport.zkpassport.R
 import java.nio.ByteBuffer
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import android.util.TypedValue
 
 /**
  * Camera Fragment using CameraX API for MRZ scanning
@@ -61,9 +54,9 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
     companion object {
         private const val TAG = "CameraMLKitFragment"
         private const val REQUEST_CAMERA_PERMISSION = 1
-        private const val RATIO_4_3_VALUE = 4.0 / 3.0
-        private const val RATIO_16_9_VALUE = 16.0 / 9.0
         private const val ARG_DOCUMENT_TYPE = "document_type"
+        // Users in bad light think the app is stuck, so offer manual entry long before the scan timeout
+        private const val MANUAL_ENTRY_LINK_DELAY_MS = 10_000L
 
         fun newInstance(documentType: String? = null): CameraMLKitFragment {
             val fragment = CameraMLKitFragment()
@@ -75,11 +68,10 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
     }
 
     interface CameraMLKitCallback {
-        fun onPassportRead(mrz: String, confidence: Float)
+        fun onPassportRead(mrz: String)
         fun onMRZSeen()
         fun onError(message: String?)
         fun onProcessingUpdate(status: String)
-        fun onScanProgress(currentFrames: Int, requiredFrames: Int)
     }
 
     // Camera components
@@ -99,20 +91,11 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
     // State tracking
     private var isProcessing = false
     private var processingFrameCount = 0
-    private var lastConfidence = 0f
     private var lastProcessingTime: Long = 0L
-    private var averageProcessingTime: Long = 200L  // Initial estimate
     private var mrzDetected = false
     private var mrzSeen = false // Indicates if the MRZ has been seen at least once
     private var consecutiveNoMrzFrames = 0 // Track consecutive frames without MRZ
     private var maxProgressReached = 0f // Track the maximum progress reached (checkpoint)
-
-    // Confirmation state
-    private var pendingMrz: String? = null
-    private var pendingConfidence: Float = 0f
-    private var pendingMrzLines: List<String>? = null  // Best valid group MRZ lines
-    private var isAwaitingConfirmation = false
-    private var isConsensusResult = false  // Track if result came from consensus
 
     // Instruction label state
     private var instructionState = InstructionState.INITIAL
@@ -150,14 +133,15 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
     private var statusIcon: ImageView? = null
     private var statusText: TextView? = null
     private var torchWarningLabel: TextView? = null
-    private var confirmationQuestion: TextView? = null
-    private var confirmationSubtitle: TextView? = null
-    private var confirmationButtons: LinearLayout? = null
-    private var tryAgainButton: Button? = null
-    private var confirmButton: Button? = null
+    private var manualEntryLink: TextView? = null
 
-    // Torch state
-    private var isTorchOn = false
+    private val showManualEntryLink = Runnable {
+        manualEntryLink?.apply {
+            alpha = 0f
+            visibility = View.VISIBLE
+            animate().alpha(1f).setDuration(300)
+        }
+    }
 
     // Torch state
     private var isTorchEnabled = false
@@ -239,11 +223,7 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
         statusIcon = view.findViewById(R.id.status_icon)
         statusText = view.findViewById(R.id.status_text)
         torchWarningLabel = view.findViewById(R.id.torch_warning_label)
-        confirmationQuestion = view.findViewById(R.id.confirmation_question)
-        confirmationSubtitle = view.findViewById(R.id.confirmation_subtitle)
-        confirmationButtons = view.findViewById(R.id.confirmation_buttons)
-        tryAgainButton = view.findViewById(R.id.try_again_button)
-        confirmButton = view.findViewById(R.id.confirm_button)
+        manualEntryLink = view.findViewById(R.id.manual_entry_link)
 
         configureOverlayForDocument(arguments?.getString(ARG_DOCUMENT_TYPE))
 
@@ -258,21 +238,16 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
             toggleTorch()
         }
 
-        //updateTorchStatusLabel()
-
-        // Setup confirmation buttons
-        tryAgainButton?.setOnClickListener {
-            hideConfirmationDialog()
-            restartScanning()
-        }
-
-        confirmButton?.setOnClickListener {
-            hideConfirmationDialog()
-            // Proceed with the pending MRZ data
-            pendingMrz?.let { mrz ->
-                cameraMLKitCallback?.onPassportRead(mrz, pendingConfidence)
+        manualEntryLink?.apply {
+            paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
+            setOnClickListener {
+                activity?.setResult(IntentData.RESULT_CODE_MANUAL_ENTRY)
+                activity?.finish()
             }
         }
+        mHandler.postDelayed(showManualEntryLink, MANUAL_ENTRY_LINK_DELAY_MS)
+
+        //updateTorchStatusLabel()
 
         // Setup debug view if enabled
         if (MRZScanConfig.showDebugImageView) {
@@ -457,10 +432,6 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
         updateScanStatus(ScanStatus.INITIAL)
     }
 
-    private fun dpToPx(dp: Int): Int {
-        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp.toFloat(), resources.displayMetrics).toInt()
-    }
-
     /**
      * Get the screen width in pixels
      */
@@ -478,7 +449,7 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
 
     private fun startScanLineAnimation() {
         val scanView = scanLineView ?: return
-        val borderView = mrzDefaultBorder ?: wireframeImage ?: return
+        if (mrzDefaultBorder == null && wireframeImage == null) return
 
         // If animation is already running, just ensure visibility and return
         if (scanLineAnimator?.isRunning == true) {
@@ -492,7 +463,6 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
         scanView.rotation = 0f
 
         scanView.post {
-            val containerWidth = borderView.width.takeIf { it > 0 } ?: borderView.measuredWidth
             val documentType = arguments?.getString(ARG_DOCUMENT_TYPE)
 
             // Calculate travel range based on document type using screen width fractions
@@ -754,6 +724,7 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
 
         // Clean up timers
         cancelHoldStillTimer()
+        mHandler.removeCallbacks(showManualEntryLink)
 
         // Stop and clear camera resources
         try {
@@ -812,11 +783,7 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
         statusIndicator = null
         statusIcon = null
         statusText = null
-        confirmationQuestion = null
-        confirmationSubtitle = null
-        confirmationButtons = null
-        confirmButton = null
-        tryAgainButton = null
+        manualEntryLink = null
         pendingProgress = null
         currentScanStatus = ScanStatus.INITIAL
 
@@ -1005,77 +972,16 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
         }, ContextCompat.getMainExecutor(requireContext()))
     }
 
-    private fun getHighestAvailableResolution(cameraInfo: CameraInfo?): android.util.Size {
-        if (cameraInfo == null) {
-            Log.w(TAG, "CameraInfo not available, using default resolution")
-            return android.util.Size(1920, 1080)
-        }
-
-        try {
-            // Get Camera2 info to access stream configuration map
-            val camera2Info = Camera2CameraInfo.from(cameraInfo)
-            val cameraCharacteristics = camera2Info.getCameraCharacteristic(
-                android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP
-            )
-
-            // Get available output sizes for ImageFormat.JPEG (best quality)
-            val outputSizes = cameraCharacteristics?.getOutputSizes(ImageFormat.JPEG)
-                ?: return android.util.Size(1920, 1080)
-
-            // Sort by pixel count (width * height) in descending order
-            val sortedSizes = outputSizes.sortedByDescending { it.width.toLong() * it.height }
-
-            // Log available sizes
-            if (MRZScanConfig.enableDebugLogging) {
-                debug("Available camera resolutions:")
-                sortedSizes.forEach { size ->
-                    debug("  - ${size.width}x${size.height} (${size.width * size.height / 1_000_000}MP)")
-                }
-            }
-
-            // Get the highest resolution (first in sorted list)
-            val highestResolution = sortedSizes.firstOrNull() ?: android.util.Size(1920, 1080)
-
-            // Apply maximum resolution limits if needed (to avoid memory issues)
-            val maxWidth = MRZScanConfig.maxCameraResolutionWidth
-            val maxHeight = MRZScanConfig.maxCameraResolutionHeight
-
-            // Find the highest resolution within limits
-            val bestResolution = sortedSizes.firstOrNull { size ->
-                size.width <= maxWidth && size.height <= maxHeight
-            } ?: highestResolution
-
-            debug("Selected highest available resolution: ${bestResolution.width}x${bestResolution.height}")
-            return bestResolution
-
-        } catch (e: Exception) {
-            Log.e(TAG, "Error getting camera resolutions", e)
-            return android.util.Size(1920, 1080)
-        }
-    }
-
     private fun bindCameraUseCases(previewView: PreviewView) {
         val cameraProvider = cameraProvider ?: return
 
         // Select back camera
         val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
 
-        // Get camera info to determine highest available resolution
-        val cameraInfo = cameraProvider.availableCameraInfos.firstOrNull { info ->
-            Camera2CameraInfo.from(info).getCameraCharacteristic(
-                android.hardware.camera2.CameraCharacteristics.LENS_FACING
-            ) == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
-        }
-
-        // Determine target resolution - use highest available if configured
-        val targetResolution = if (MRZScanConfig.useHighestAvailableResolution) {
-            getHighestAvailableResolution(cameraInfo)
-        } else {
-            android.util.Size(
-                MRZScanConfig.cameraResolutionWidth,
-                MRZScanConfig.cameraResolutionHeight
-            )
-        }
+        val targetResolution = android.util.Size(
+            MRZScanConfig.cameraResolutionWidth,
+            MRZScanConfig.cameraResolutionHeight
+        )
 
         debug("Setting camera resolution to: ${targetResolution.width}x${targetResolution.height}")
 
@@ -1102,19 +1008,14 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
             cameraProvider.unbindAll()
 
             // Bind use cases to camera
+            // Keep the default 1x zoom. On phones with an ultra-wide lens, a lower zoom switches to
+            // that lens, which cannot focus up close.
             camera = cameraProvider.bindToLifecycle(
                 this as LifecycleOwner,
                 cameraSelector,
                 preview,
                 imageAnalyzer
             )
-
-            // Enable auto-focus
-            val cameraControl = camera?.cameraControl
-            val cameraInfo = camera?.cameraInfo
-            val zoomState = cameraInfo?.zoomState?.value
-            val minZoom = zoomState?.minZoomRatio ?: 1.0f
-            cameraControl?.setZoomRatio(minZoom)
 
         } catch (exc: Exception) {
             Log.e(TAG, "Use case binding failed", exc)
@@ -1128,7 +1029,7 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
     private inner class MRZImageAnalyzer : ImageAnalysis.Analyzer {
 
         override fun analyze(imageProxy: ImageProxy) {
-            if (!isProcessing && enhancedProcessor != null) {
+            if (!isProcessing && !mrzDetected && enhancedProcessor != null) {
                 val currentTime = System.currentTimeMillis()
 
                 // Intelligent timing-based frame limiting
@@ -1456,16 +1357,11 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
     }
 
     private fun processWithEnhancedOCR(bitmap: Bitmap) {
-        // Skip processing if we're awaiting user confirmation
-        if (isAwaitingConfirmation) {
-            return
-        }
-
         enhancedProcessor?.processBitmap(
             bitmap,
             object : EnhancedMRZProcessor.MRZProcessingCallback {
-                override fun onMRZExtracted(mrz: String, confidence: Float) {
-                    handleMRZSuccess(mrz, confidence)
+                override fun onMRZExtracted(mrz: String) {
+                    handleMRZSuccess(mrz)
                 }
 
                 override fun onMRZNotFound() {
@@ -1499,18 +1395,9 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
                     updateMRZOverlay(lines)
                 }
 
-                override fun onValidChecksumFrame() {
-                    if (instructionState != InstructionState.PROGRESS) {
-                        cancelHoldStillTimer()
-                    }
-                }
-
                 override fun onProgressUpdate(currentFrames: Int, requiredFrames: Int) {
                     // Reset counter on progress update (MRZ is being tracked)
                     consecutiveNoMrzFrames = 0
-
-                    // Notify callback of scan progress (for timeout reset)
-                    cameraMLKitCallback?.onScanProgress(currentFrames, requiredFrames)
 
                     // Calculate progress in 25% increments (for 4 required frames: 0%, 25%, 50%, 75%, 100%)
                     val progress = currentFrames.toFloat() / requiredFrames.toFloat()
@@ -1528,14 +1415,6 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
                         updateScanStatus(ScanStatus.DETECTING, 0f)
                     }
                 }
-
-                override fun onBestValidGroupMRZ(mrzLines: List<String>, mrz: String, confidence: Float) {
-                    // Store the best valid group MRZ lines for potential confirmation display
-                    pendingMrzLines = mrzLines
-                    isConsensusResult = true  // Mark this as a consensus result
-                    debug("Best valid group MRZ lines stored: ${mrzLines.joinToString(" | ")}")
-                    debug("Consensus achieved - will skip confirmation dialog")
-                }
             },
             // Callback for processed image (for debug visualization)
             onProcessedImage = { processedBitmap ->
@@ -1546,18 +1425,20 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
         )
     }
 
-    private fun handleMRZSuccess(mrz: String, confidence: Float) {
+    private fun handleMRZSuccess(mrz: String) {
         isProcessing = false
         mrzDetected = true
-        lastConfidence = confidence
         cancelHoldStillTimer()
 
         if (!isAdded) return
 
         mHandler.post {
             try {
-                val confidencePercent = (confidence * 100).toInt()
-                
+                // The success screen stays up for a moment; a tap on the link
+                // during that time must not throw away the good read
+                mHandler.removeCallbacks(showManualEntryLink)
+                manualEntryLink?.visibility = View.GONE
+
                 // Fill progress bar to 100% and keep it visible
                 maxProgressReached = 1.0f
                 applyProgress(1.0f)
@@ -1574,9 +1455,6 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
                 if (MRZScanConfig.hapticFeedbackEnabled) {
                     provideSuccessHapticFeedback()
                 }
-
-                // Log MRZ info if debug enabled
-                logMRZInfo(mrz, confidence)
 
                 // First delay: Let user see progress bar filled to 100%
                 mHandler.postDelayed({
@@ -1596,17 +1474,15 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
                         // Update instruction state
                         instructionState = InstructionState.FINISHED
                         
-                        debug("MRZ detected with confidence ($confidencePercent%) - showing success message")
-                        
                         // Second delay: Let user read the success message, then trigger callback
                         mHandler.postDelayed({
                             if (isAdded && !isDetached) {
                                 debug("Proceeding to React Native for confirmation")
-                                cameraMLKitCallback?.onPassportRead(mrz, confidence)
+                                cameraMLKitCallback?.onPassportRead(mrz)
                             }
-                        }, 1500) // Wait 1.5 seconds to show success message
+                        }, 500) // Wait 0.5 seconds to show success message
                     }
-                }, 500) // Wait 0.5 seconds to see progress bar filled
+                }, 300) // Wait 0.3 seconds to see progress bar filled
             } catch (e: Exception) {
                 Log.e(TAG, "Error handling MRZ success", e)
             }
@@ -1636,6 +1512,8 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
             // Reset mrzSeen to allow animation to restart when MRZ is detected again
             if (consecutiveNoMrzFrames >= 3 && mrzSeen) {
                 debug("3 consecutive frames without MRZ - resetting scan state")
+                // Reads of a document that is gone must not be voted with the next document
+                enhancedProcessor?.reset()
                 mrzSeen = false
                 maxProgressReached = 0f // Reset progress checkpoint
             }
@@ -1664,22 +1542,6 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
         // Don't immediately call onError - just show error state and keep scanning
         // This allows recovery from temporary errors
         debug("Processing error: ${exception.message}")
-    }
-
-    private fun provideHapticFeedback() {
-        try {
-            val vibrator = requireContext().getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                vibrator.vibrate(
-                    VibrationEffect.createOneShot(100, VibrationEffect.DEFAULT_AMPLITUDE)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(100)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error providing haptic feedback", e)
-        }
     }
 
     private fun provideSuccessHapticFeedback() {
@@ -1724,99 +1586,6 @@ class CameraMLKitFragment : Fragment(), ComponentCallbacks2 {
         } catch (e: Exception) {
             Log.e(TAG, "Error providing success haptic feedback", e)
         }
-    }
-
-    private fun logMRZInfo(mrz: String, confidence: Float) {
-        if (MRZScanConfig.enableDebugLogging) {
-            debug("""
-                MRZ Successfully Read:
-                - MRZ: $mrz
-                - Confidence: ${(confidence * 100).toInt()}%
-                - Frames Processed: $processingFrameCount
-            """.trimIndent())
-        }
-    }
-
-    /**
-     * Show the confidence confirmation dialog
-     */
-    private fun showConfirmationDialog() {
-        isAwaitingConfirmation = true
-
-        // Display the best valid group MRZ lines instead of the current overlay
-        pendingMrzLines?.let { bestValidMrzLines ->
-            updateMRZOverlay(bestValidMrzLines)
-            debug("Updated MRZ overlay with best valid group lines: ${bestValidMrzLines.joinToString(" | ")}")
-        }
-
-        // Enable confirmation mode for better MRZ readability
-        mrzTextOverlay?.setConfirmationMode(true)
-
-        confirmationQuestion?.visibility = View.VISIBLE
-        confirmationSubtitle?.visibility = View.VISIBLE
-        confirmationButtons?.visibility = View.VISIBLE
-        debug("Showing confirmation dialog for low confidence MRZ - image processing paused")
-    }
-
-    /**
-     * Hide the confidence confirmation dialog
-     */
-    private fun hideConfirmationDialog() {
-        isAwaitingConfirmation = false
-
-        // Disable confirmation mode
-        mrzTextOverlay?.setConfirmationMode(false)
-
-        confirmationQuestion?.visibility = View.GONE
-        confirmationSubtitle?.visibility = View.GONE
-        confirmationButtons?.visibility = View.GONE
-        debug("Hiding confirmation dialog - image processing resumed")
-    }
-
-    /**
-     * Restart the scanning process from the beginning
-     */
-    private fun restartScanning() {
-        debug("Restarting MRZ scanning process")
-
-        // Reset state
-        isProcessing = false
-        mrzDetected = false
-        mrzSeen = false
-        consecutiveNoMrzFrames = 0
-        maxProgressReached = 0f
-        lastConfidence = 0f
-        pendingMrz = null
-        pendingConfidence = 0f
-        pendingMrzLines = null
-        isAwaitingConfirmation = false
-        isConsensusResult = false
-
-        // Disable torch if enabled
-        if (isTorchEnabled) {
-            isTorchEnabled = false
-            camera?.cameraControl?.enableTorch(false)
-            updateTorchButtonAppearance()
-            torchWarningLabel?.visibility = View.GONE
-        }
-
-        // Reset UI first, then reset state to force instruction label update
-        mrzDefaultBorder?.visibility = View.VISIBLE
-        mrzSuccessBorder?.visibility = View.INVISIBLE
-        mrzTextOverlay?.setConfirmationMode(false) // Disable confirmation mode
-        clearMRZOverlay()
-
-        // Force reset instruction state and update label
-        instructionState = InstructionState.FINISHED // Set to different state first
-        updateInstructionLabel(InstructionState.INITIAL) // This will now update properly
-
-        // Reset processors
-        enhancedProcessor?.reset()
-
-        // Cancel any pending timers
-        cancelHoldStillTimer()
-
-        debug("MRZ scanning restarted")
     }
 
     /**

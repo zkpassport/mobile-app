@@ -8,8 +8,6 @@ import {
   ProofResult,
   getOprfAuthCircuitInputs,
   randomBlindingFactor,
-  getServiceScopeHash,
-  getServiceSubscopeHash,
   getNowTimestamp,
 } from "@zkpassport/utils"
 import {
@@ -38,6 +36,7 @@ import {
   CloudProverResponse,
 } from "@/types/ProofService"
 import OuterProofService from "./OuterProofService"
+import Tier2BaseProofService from "./Tier2BaseProofService"
 import {
   CircuitError,
   CircuitErrorSubType,
@@ -46,8 +45,18 @@ import {
   ZKPassportError,
 } from "@/types/Error"
 import { CircuitInputs } from "../facematch/circuit-input-generator"
-import { createCloudProverError, getCloudProverErrorSubType } from "@/lib/errorUtils"
+import {
+  createCloudProverError,
+  getCloudProverErrorSubType,
+  parseError,
+  runSafely,
+} from "@/lib/errorUtils"
+import { getCertificateRootFromBaseProofs } from "@/lib/certificateRoot"
 import * as Device from "expo-device"
+
+/** The certificate root of the base proofs in `proofs`, as hex, or undefined when there are none */
+const certificateRootHex = (proofs: ProofResult[]) =>
+  runSafely(() => `0x${getCertificateRootFromBaseProofs(proofs).toString(16).padStart(64, "0")}`)
 
 export class DisclosureProofService {
   private static instance: DisclosureProofService
@@ -68,15 +77,21 @@ export class DisclosureProofService {
     params: DisclosureProofParams,
     disclosureProofs: DisclosureProofResult[],
   ): void {
-    const integrityProof = params.baseSubproofs.find((x) =>
-      x.name?.includes("data_check_integrity"),
+    // The last base proof: the integrity check of a chip, or the attested ID of a camera read
+    const integrityProof = params.baseSubproofs.find(
+      (x) => x.name?.includes("data_check_integrity") || x.name?.startsWith("attested_id"),
     )
     if (integrityProof) {
+      const isAttestedId = integrityProof.name!.startsWith("attested_id")
       const integrityProofData = getProofData(
         integrityProof.proof as string,
-        getNumberOfPublicInputs("data_check_integrity"),
+        getNumberOfPublicInputs(isAttestedId ? integrityProof.name! : "data_check_integrity"),
       )
-      const commOutOfIntegrityProof = integrityProofData.publicInputs[1]
+      // comm_out is the attested ID proof's third-last input and the integrity proof's second
+      const commOutOfIntegrityProof =
+        integrityProofData.publicInputs[
+          isAttestedId ? integrityProofData.publicInputs.length - 3 : 1
+        ]
       const disclosureProof = getProofData(
         disclosureProofs[0].proof as string,
         getNumberOfPublicInputs(disclosureProofs[0].name as string),
@@ -168,6 +183,7 @@ export class DisclosureProofService {
       ...params,
       domainName: params.credentialsRequest.domain ?? undefined,
       chainId: params.credentialsRequest.service?.chainId,
+      devMode: params.credentialsRequest.devMode === true,
       scope: params.credentialsRequest.service?.scope,
       evm: params.credentialsRequest.mode === ProofModeEnum.CompressedEvm,
       nullifierType: params.credentialsRequest?.uniqueIdentifierType,
@@ -248,6 +264,7 @@ export class DisclosureProofService {
       ...params,
       domainName: params.credentialsRequest.domain ?? undefined,
       chainId: params.credentialsRequest.service?.chainId,
+      devMode: params.credentialsRequest.devMode === true,
       scope: params.credentialsRequest.service?.scope,
       evm: params.credentialsRequest.mode === ProofModeEnum.CompressedEvm,
       nullifierType: params.credentialsRequest?.uniqueIdentifierType,
@@ -281,14 +298,13 @@ export class DisclosureProofService {
 
     // Step 3: Generate outer compression proof
     const outerProof = await this.outerProofService.generateOuterProof({
-      baseSubproofs: params.baseSubproofs,
+      baseSubproofs: await this.getOuterBaseSubproofs(params),
       disclosureProofs,
       disclosureCircuits,
-      passport: params.passport,
       circuitManifest: params.circuitManifest,
       cloudProverUrl: params.credentialsRequest.service?.cloudProverUrl ?? CLOUD_PROVER_URL,
       mode: params.credentialsRequest.mode as CloudProverMode,
-      devMode: params.credentialsRequest?.devMode ?? false,
+      registryClient: params.registryClient,
       onProgress: params.onProgress,
     })
 
@@ -307,6 +323,25 @@ export class DisclosureProofService {
   }
 
   /**
+   * The base subproofs the outer proof takes. A camera-read ID's attested ID proof commits to its
+   * device attestation with Poseidon2; an outer proof verified on chain needs the EVM variant,
+   * which commits with SHA-256 and is proven for the request. Its comm_out is the same.
+   */
+  private async getOuterBaseSubproofs(params: DisclosureProofParams): Promise<ProofResult[]> {
+    const isAttestedId = params.baseSubproofs.some((x) => x.name?.startsWith("attested_id"))
+    if (!isAttestedId || params.credentialsRequest.mode !== ProofModeEnum.CompressedEvm) {
+      return params.baseSubproofs
+    }
+    return Tier2BaseProofService.getInstance().generateBaseSubproofs({
+      passport: params.passport,
+      circuitManifest: params.circuitManifest,
+      registryClient: params.registryClient,
+      salt: params.salt,
+      evm: true,
+    })
+  }
+
+  /**
    * Generates the 5 auth proofs needed for OPRF evaluation:
    * 3 base subproofs + facematch proof + oprf_auth proof.
    * Returns the proofs array and the beta (blinding factor) used for oprf_auth.
@@ -314,10 +349,9 @@ export class DisclosureProofService {
   private async generateOprfAuthProofs(
     params: DisclosureProofParams,
   ): Promise<{ oprfAuthProofs: ProofResult[]; beta: bigint; privateNullifier: bigint }> {
-    const { passport, circuitManifest, baseSubproofs, facematchAttestation, salt } = params
+    const { passport, circuitManifest, registryClient, baseSubproofs, facematchAttestation, salt } =
+      params
     const query = params.query ?? params.credentialsRequest?.query
-    const domainName = params.domainName ?? params.credentialsRequest?.domain ?? undefined
-    const scope = params.scope ?? params.credentialsRequest?.service?.scope
 
     if (!facematchAttestation) {
       throw new CircuitError(
@@ -328,8 +362,9 @@ export class DisclosureProofService {
     }
 
     const integrityToDisclosureSalts = getIntegrityToDisclosureSalts(BigInt(salt))
-    const serviceScope = getServiceScopeHash(domainName!)
-    const serviceSubScope = getServiceSubscopeHash(scope!)
+    // The OPRF nodes cannot check these, and they would reveal which service the user is using
+    const serviceScope = 0n
+    const serviceSubScope = 0n
     const timestamp = getNowTimestamp()
 
     // 1. Generate facematch proof for OPRF auth
@@ -342,7 +377,11 @@ export class DisclosureProofService {
       serviceSubScope,
       timestamp,
     )
-    const facematchCircuit = await getFaceMatchCircuit(circuitManifest, facematchAttestation)
+    const facematchCircuit = await getFaceMatchCircuit(
+      circuitManifest,
+      registryClient,
+      facematchAttestation,
+    )
     const facematchCircuitId = await setupCircuit(facematchCircuit, false)
     const facematchProofResult = await generateProof(
       facematchInputs,
@@ -353,6 +392,7 @@ export class DisclosureProofService {
       facematchInputs,
       facematchCircuit.name as DisclosureCircuitName,
       circuitManifest,
+      registryClient,
     )
     const facematchCommittmentName =
       "facematch" + (facematchCircuit.name.endsWith("_evm") ? "_evm" : "")
@@ -373,7 +413,7 @@ export class DisclosureProofService {
       integrityToDisclosureSalts,
       beta,
     )
-    const oprfAuthCircuit = await getPackagedCircuit("oprf_auth", circuitManifest)
+    const oprfAuthCircuit = await getPackagedCircuit("oprf_auth", circuitManifest, registryClient)
     const oprfAuthCircuitId = await setupCircuit(oprfAuthCircuit, false)
     const oprfAuthProofResult = await generateProof(
       oprfAuthInputs,
@@ -404,6 +444,7 @@ export class DisclosureProofService {
       query,
       salt,
       circuitManifest,
+      registryClient,
       domainName,
       scope,
       evm,
@@ -423,6 +464,7 @@ export class DisclosureProofService {
         query,
         BigInt(salt),
         circuitManifest,
+        registryClient,
         domainName,
         scope,
         evm,
@@ -445,6 +487,11 @@ export class DisclosureProofService {
         {
           circuit_name: ProofNames.Disclosure,
           error_details: error,
+          chain_id: params.chainId,
+          // The OPRF nodes cut their answer to fit a WebSocket close frame, which drops the root
+          // they rejected, so the report names the root of the proofs sent to them
+          certificate_root: oprfAuthProofs && certificateRootHex(oprfAuthProofs),
+          dev_mode: params.devMode,
         },
       )
     }
@@ -554,15 +601,16 @@ export class DisclosureProofService {
       )
 
       if (!response.ok) {
-        const errorResponse = await response.json()
-        console.log("Error calling cloud prover: " + JSON.stringify(errorResponse))
-        const errorSubType = getCloudProverErrorSubType(errorResponse)
+        // Read as text: an error page from the load balancer is not JSON
+        const responseBody = await response.text()
+        console.log("Error calling cloud prover: " + responseBody)
+        const errorSubType = getCloudProverErrorSubType(new Error(responseBody))
 
         // Throw the proper cloud prover error
         throw createCloudProverError(circuit.name, errorSubType, {
           proverUrl: cloudProverUrl,
           responseHeader: response.status + " " + response.statusText,
-          responseBody: JSON.stringify(errorResponse),
+          responseBody,
         })
       }
 
@@ -586,7 +634,7 @@ export class DisclosureProofService {
 
       throw createCloudProverError(circuit.name, errorSubType, {
         proverUrl: cloudProverUrl,
-        responseBody: JSON.stringify(error),
+        originalError: parseError(error),
       })
     }
   }
@@ -602,7 +650,7 @@ export class DisclosureProofService {
   ): Promise<DisclosureProofResult> {
     const {
       circuitManifest,
-      forceLowMemoryProver = false,
+      registryClient,
       onProgress,
       canGenerateProofForCircuit,
       queryResults,
@@ -664,10 +712,7 @@ export class DisclosureProofService {
         }
       } else {
         // Setup circuit
-        const circuitId = await setupCircuit(
-          circuit,
-          needsLowMemoryProver(circuit.size) || forceLowMemoryProver,
-        )
+        const circuitId = await setupCircuit(circuit, needsLowMemoryProver(circuit.size))
 
         // Generate proof
         proofResult = await this.safeGenerateProof(circuit.name, inputs, circuitId, circuit.vkey)
@@ -678,6 +723,7 @@ export class DisclosureProofService {
         inputs,
         circuit.name as DisclosureCircuitName,
         circuitManifest,
+        registryClient,
       )
 
       // Commitment fields are strongly typed, so better stick to a static name

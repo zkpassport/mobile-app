@@ -6,7 +6,7 @@ Pod::Spec.new do |s|
   s.author           = 'ZKPassport'
   s.homepage         = 'https://zkpassport.id'
   s.platforms        = {
-    :ios => '15.1'
+    :ios => '16.4'
   }
   s.source           = { git: '' }
   s.static_framework = true

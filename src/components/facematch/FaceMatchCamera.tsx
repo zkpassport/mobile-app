@@ -1,19 +1,32 @@
-import React, { useCallback } from "react"
-import { Platform } from "react-native"
-import { Camera, useCameraDevice, useCameraFormat } from "react-native-vision-camera"
+import React, { useCallback, useEffect, useState } from "react"
+import { AppState, Platform } from "react-native"
+import {
+  Camera,
+  type CameraRuntimeError,
+  useCameraDevice,
+  useCameraFormat,
+} from "react-native-vision-camera"
 
 type FaceMatchCameraProps = {
   cameraRef: React.RefObject<Camera | null>
   onReadyChange?: (ready: boolean) => void
+  onError: (error: CameraRuntimeError) => void
   width: any
   height: any
   scale?: number
 }
 
 export default function FaceMatchCamera(props: FaceMatchCameraProps) {
-  const { cameraRef, onReadyChange, width, height, scale = 1.1 } = props
+  const { cameraRef, onReadyChange, onError, width, height, scale = 1.1 } = props
 
   const device = useCameraDevice("front")
+
+  // On Android the camera library keeps the camera open in the background unless isActive is false
+  const [appState, setAppState] = useState(AppState.currentState)
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", setAppState)
+    return () => subscription.remove()
+  }, [])
 
   const handleCameraReady = useCallback(() => {
     console.log("[FM] Vision Camera ready")
@@ -36,7 +49,7 @@ export default function FaceMatchCamera(props: FaceMatchCameraProps) {
     <Camera
       ref={cameraRef}
       device={device}
-      isActive={true}
+      isActive={appState !== "background"}
       format={format}
       style={{
         width,
@@ -50,6 +63,7 @@ export default function FaceMatchCamera(props: FaceMatchCameraProps) {
       }}
       photo={true}
       onInitialized={handleCameraReady}
+      onError={onError}
       video={video}
     />
   )

@@ -4,7 +4,6 @@ import {
   PassportViewModel,
   CircuitManifest,
   PackagedCircuit,
-  PackagedCertificate,
   ProofResult,
   Query,
   CommittedInputs,
@@ -14,8 +13,8 @@ import {
   QRCodeData,
   FacematchCommittedInputs,
   NullifierType,
-  PackagedCertificatesFile,
 } from "@zkpassport/utils"
+import type { RegistryClient } from "@zkpassport/registry"
 import { AttestationContainer } from "@/services/facematch/facematch"
 
 export interface BaseProofGenerationHandlersParams {
@@ -33,9 +32,11 @@ export interface BaseProofGenerationHandlersParams {
 export interface ProofGenerationHandlersParams {
   accessRequestTimerRef: React.MutableRefObject<OperationTimer | null>
   animateProgress: (from: number, to: number, duration: number) => void
+  clearProgressAnimation: () => void
   setLoadingText: (text: string) => void
   getLoadingText: (circuitName: DisclosureCircuitName, credentialsRequest: QRCodeData) => string
   getBaseProofProgressShare: () => number
+  isLoading: boolean
   credentialsRequest: any
   notifyError: (message: string) => void
   setProgress: (progress: number) => void
@@ -129,8 +130,7 @@ export enum DisclosureProofErrors {
 
 export enum OuterProofErrors {
   OuterCircuitNotFound = "OUTER_CIRCUIT_NOT_FOUND",
-  FailedToGenerateMerkleProof = "FAILED_TO_GENERATE_MERKLE_PROOF",
-  FailedToGetProofData = "FAILED_TO_GET_PROOF_DATA",
+  BaseSubproofNotFound = "BASE_SUBPROOF_NOT_FOUND",
   FailedToGetOuterCircuitInputs = "FAILED_TO_GET_OUTER_CIRCUIT_INPUTS",
 }
 
@@ -210,6 +210,7 @@ export interface getDisclosureProofParams extends ProofGenerationParams {
   query: Query // credential request.query
   domainName?: string
   chainId?: number
+  devMode?: boolean
   scope?: string
   evm?: boolean
   facematchAttestation?: AttestationContainer
@@ -223,9 +224,8 @@ export interface getDisclosureProofParams extends ProofGenerationParams {
 export interface ProofGenerationParams {
   passport: PassportViewModel
   circuitManifest: CircuitManifest
+  registryClient: RegistryClient
   salt: string
-  devMode?: boolean
-  forceLowMemoryProver?: boolean
   onProgress?: (stage: string, details?: any) => void
   checkRAM?: () => Promise<{ proceed: boolean }>
   updateSettings?: (settings: any) => Promise<void>
@@ -247,12 +247,6 @@ export interface CircuitProofParams {
   proofIndex: number
 }
 
-export interface CSCVerificationResult {
-  csc: PackagedCertificate
-  packagedCerts: PackagedCertificatesFile
-  isSupported: boolean
-}
-
 export interface DisclosureCircuitResult {
   label: string
   circuit: PackagedCircuit
@@ -267,11 +261,10 @@ export interface OuterProofParams {
   baseSubproofs: ProofResult[]
   disclosureProofs: DisclosureProofResult[]
   disclosureCircuits: DisclosureCircuitResult[]
-  passport: PassportViewModel
   circuitManifest: CircuitManifest
   cloudProverUrl?: string
   mode: "compressed" | "compressed-evm"
-  devMode?: boolean
+  registryClient: RegistryClient
   onProgress?: (stage: string, details?: any) => void
 }
 

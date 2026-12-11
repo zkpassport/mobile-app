@@ -3,9 +3,7 @@ package expo.modules.facematch
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.Promise
-import android.content.res.AssetManager
 import java.io.File
-import java.io.FileOutputStream
 import android.util.Log
 
 class FaceMatch : Module() {
@@ -27,20 +25,15 @@ class FaceMatch : Module() {
       try {
         Log.d(TAG, "initSessions: detector='$detectorPath' recognition='$recognitionPath'")
 
-        // Resolve model paths
-        val resolvedDetector = resolveModelPath(detectorPath)
-        val resolvedRecognition = resolveModelPath(recognitionPath)
-        Log.d(TAG, "Resolved detector='$resolvedDetector' recognition='$resolvedRecognition'")
-
         // Validate inputs
-        if (!File(resolvedDetector).exists()) {
-          val error = "{\"error\":\"detector_not_found\",\"path\":\"$resolvedDetector\"}"
+        if (!File(detectorPath).exists()) {
+          val error = "{\"error\":\"detector_not_found\",\"path\":\"$detectorPath\"}"
           Log.e(TAG, "Error: $error")
           promise.resolve(error)
           return@AsyncFunction
         }
-        if (!File(resolvedRecognition).exists()) {
-          val error = "{\"error\":\"recognition_not_found\",\"path\":\"$resolvedRecognition\"}"
+        if (!File(recognitionPath).exists()) {
+          val error = "{\"error\":\"recognition_not_found\",\"path\":\"$recognitionPath\"}"
           Log.e(TAG, "Error: $error")
           promise.resolve(error)
           return@AsyncFunction
@@ -48,7 +41,7 @@ class FaceMatch : Module() {
 
         // Call the native method via JNI
         Log.d(TAG, "Calling initSessions()")
-        val result = FaceMatchJNI.initSessions(resolvedDetector, resolvedRecognition)
+        val result = FaceMatchJNI.initSessions(detectorPath, recognitionPath)
         Log.d(TAG, "initSessions() returned $result")
 
         promise.resolve(result)
@@ -82,10 +75,6 @@ class FaceMatch : Module() {
 
         Log.d(TAG, "analyzeFaceDetection: bytes=${byteArray.size} scrfd='$scrfdModelPath'")
 
-        // Resolve model path
-        val resolvedScrfd = resolveModelPath(scrfdModelPath)
-        Log.d(TAG, "Resolved scrfd='$resolvedScrfd'")
-
         // Validate inputs
         if (byteArray.isEmpty()) {
           val error = "{\"error\":\"empty_image_bytes\"}"
@@ -93,8 +82,8 @@ class FaceMatch : Module() {
           promise.resolve(error)
           return@AsyncFunction
         }
-        if (!File(resolvedScrfd).exists()) {
-          val error = "{\"error\":\"scrfd_not_found\",\"path\":\"$resolvedScrfd\"}"
+        if (!File(scrfdModelPath).exists()) {
+          val error = "{\"error\":\"scrfd_not_found\",\"path\":\"$scrfdModelPath\"}"
           Log.e(TAG, "Error: $error")
           promise.resolve(error)
           return@AsyncFunction
@@ -102,7 +91,7 @@ class FaceMatch : Module() {
 
         // Call the native method via JNI
         Log.d(TAG, "Calling analyzeFaceDetection()")
-        val result = FaceMatchJNI.analyzeFaceDetection(byteArray, resolvedScrfd)
+        val result = FaceMatchJNI.analyzeFaceDetection(byteArray, scrfdModelPath)
         Log.d(TAG, "analyzeFaceDetection() returned ${result.take(200)}")
 
         promise.resolve(result)
@@ -123,10 +112,6 @@ class FaceMatch : Module() {
 
         Log.d(TAG, "analyzeFaceEmbedding: bytes=${byteArray.size} arc='$arcfaceModelPath'")
 
-        // Resolve model path
-        val resolvedArc = resolveModelPath(arcfaceModelPath)
-        Log.d(TAG, "Resolved arc='$resolvedArc'")
-
         // Validate inputs
         if (byteArray.isEmpty()) {
           val error = "{\"error\":\"empty_image_bytes\"}"
@@ -134,8 +119,8 @@ class FaceMatch : Module() {
           promise.resolve(error)
           return@AsyncFunction
         }
-        if (!File(resolvedArc).exists()) {
-          val error = "{\"error\":\"arcface_not_found\",\"path\":\"$resolvedArc\"}"
+        if (!File(arcfaceModelPath).exists()) {
+          val error = "{\"error\":\"arcface_not_found\",\"path\":\"$arcfaceModelPath\"}"
           Log.e(TAG, "Error: $error")
           promise.resolve(error)
           return@AsyncFunction
@@ -143,7 +128,7 @@ class FaceMatch : Module() {
 
         // Call the native method via JNI
         Log.d(TAG, "Calling analyzeFaceEmbedding()")
-        val result = FaceMatchJNI.analyzeFaceEmbedding(byteArray, resolvedArc, landmarksJson)
+        val result = FaceMatchJNI.analyzeFaceEmbedding(byteArray, arcfaceModelPath, landmarksJson)
         Log.d(TAG, "analyzeFaceEmbedding() returned ${result.take(200)}")
 
         promise.resolve(result)
@@ -152,50 +137,6 @@ class FaceMatch : Module() {
         promise.resolve("{\"error\":\"${escapeJson(e.message ?: "Unknown error")}\"}")
       }
     }
-  }
-
-  private fun resolveModelPath(provided: String): String {
-    // If the provided path exists as-is, use it
-    if (File(provided).exists()) {
-      Log.d(TAG, "Using provided path: $provided")
-      return provided
-    }
-
-    // Get the React Native context properly
-    val context = appContext.reactContext
-    if (context == null) {
-      Log.e(TAG, "React context is null")
-      return provided
-    }
-
-    val filename = File(provided).name
-
-    // Try to find in app's files directory (for development/testing)
-    val filesDir = context.filesDir
-    val appFile = File(filesDir, filename)
-    
-    if (appFile.exists()) {
-      Log.d(TAG, "Model already extracted: ${appFile.absolutePath}")
-      return appFile.absolutePath
-    }
-
-    // Try to extract from bundled assets if it exists there or Play Asset Delivery
-    try {
-      val assetManager = context.assets
-      assetManager.open("models/$filename").use { input ->
-        appFile.outputStream().use { output ->
-          input.copyTo(output)
-        }
-      }
-      Log.d(TAG, "Extracted model from bundled assets (development mode): ${appFile.absolutePath}")
-      return appFile.absolutePath
-    } catch (e: Exception) {
-      Log.d(TAG, "Model not found in bundled assets: $filename")
-    }
-
-    // Return the original path if we couldn't resolve it
-    Log.w(TAG, "Could not resolve model path, returning original: $provided")
-    return provided
   }
 
   private fun escapeJson(s: String): String {

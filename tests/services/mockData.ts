@@ -5,6 +5,7 @@ import {
   PackagedCircuit,
   ProofResult,
 } from "@zkpassport/utils"
+import type { RegistryClient } from "@zkpassport/registry"
 import { PASSPORTS } from "@/assets/mock-data/passport"
 import { DisclosureCircuitResult } from "@/types/ProofService"
 
@@ -135,11 +136,15 @@ export const mockDisclosureProofs: ProofResult[] = [
   },
 ]
 
+export const mockRegistryClient = {
+  getCertificates: jest.fn().mockResolvedValue({ certificates: [mockCSC] }),
+} as unknown as RegistryClient
+
 export const mockParams = {
   passport: PASSPORTS.john,
   salt: "0x1234567890abcdef",
   circuitManifest: mockCircuitManifest,
-  forceLowMemoryProver: false,
+  registryClient: mockRegistryClient,
   onProgress: jest.fn(),
   updateSettings: jest.fn(),
   checkRAM: jest.fn().mockResolvedValue({ proceed: true }),

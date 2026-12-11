@@ -7,12 +7,8 @@ import React
 import SwiftUI
 
 @objc(MrzScannerModule)
-class MrzScannerModule: NSObject, RCTBridgeModule {
-  static func moduleName() -> String! {
-    return "MrzScannerModule"
-  }
-
-  static func requiresMainQueueSetup() -> Bool {
+class MrzScannerModule: NSObject {
+  @objc static func requiresMainQueueSetup() -> Bool {
     return true
   }
 
@@ -33,6 +29,10 @@ class MrzScannerModule: NSObject, RCTBridgeModule {
             case .timeout:
                 // Timeout - reject with "TIMEOUT" error code
                 reject("TIMEOUT", "MRZ scan timeout - no code detected within 60 seconds", nil)
+            case .cameraUnavailable:
+                reject("CAMERA_UNAVAILABLE", "The camera could not be started", nil)
+            case .manualEntry:
+                reject("MANUAL_ENTRY", "User chose to enter the details manually", nil)
             }
 
             // Dismiss the scanner

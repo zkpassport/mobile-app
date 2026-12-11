@@ -13,6 +13,8 @@
 RCT_EXTERN_METHOD(setupCircuit:(NSString)circuitData
                   size:(NSInteger)size
                   lowMemoryMode:(BOOL)lowMemoryMode
+                  srsPath:(NSString)srsPath
+                  srsCircuitSize:(NSInteger)srsCircuitSize
                   resolve:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
 

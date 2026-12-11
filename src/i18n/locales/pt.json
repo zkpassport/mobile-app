@@ -1,12 +1,16 @@
 {
   "continue": "Continuar",
   "close": "Fechar",
+  "done": "Concluído",
   "returnToApp": "Voltar ao aplicativo",
   "returnToAppNamed": "Voltar para {{name}}",
+  "resultSent": "Seu resultado foi enviado.",
+  "idNeverLeavesPhone": "Seu documento nunca sai do seu celular",
+  "returnToWebsite": "Você já pode voltar ao site",
+  "resultSentNamed": "Seu resultado foi enviado para <bold>{{name}}</bold>.",
   "loading": "Carregando...",
   "slideToVerify": "Deslize para verificar",
   "time": "Horário",
-  "verificationPurpose": "Finalidade da verificação",
   "purpose": "Finalidade",
   "refreshApp": "Atualizar App",
   "chooseAnotherID": "Escolher outro documento",
@@ -23,6 +27,7 @@
   "devModeEnabled": "Modo desenvolvedor ativado",
   "mockPassportsLoadedMessage": "Passaportes simulados carregados com sucesso",
   "tryAgain": "Tentar novamente",
+  "waitingForNetwork": "Aguardando a rede… O download continua sozinho.",
   "go_back": "Voltar",
   "dismiss": "Dispensar",
   "restartApp": "Reiniciar App",
@@ -48,10 +53,29 @@
     "tagline": "Verifique sua identidade de forma privada",
     "whyScanLink": "Porque escanear meu documento?",
     "scanButton": "Escanear seu documento",
+    "requestWaiting": "Adicione seu documento para continuar com a verificação para {{domain}}.",
+    "startVerification": "Iniciar verificação",
+    "resumeRequest": {
+      "title": "Continuar a verificação",
+      "description": "Toque para retomar onde ficou no site.",
+      "dismiss": "Dispensar"
+    },
+    "requestPreview": {
+      "addId": "Para continuar, adicione o seu passaporte ou cartão de identidade. O documento fica no seu telemóvel."
+    },
     "loadIDs": "Carregar Documentos",
+    "unreadableIds": {
+      "title": "Não é possível abrir seus documentos salvos",
+      "description": "Isso acontece quando a digital, o rosto ou o bloqueio de tela deste celular é alterado. Os documentos salvos não podem ser recuperados. Exclua-os e escaneie seu documento novamente.",
+      "button": "Excluir documentos salvos",
+      "confirmTitle": "Excluir documentos salvos?",
+      "confirmDescription": "Esta ação não pode ser desfeita.",
+      "delete": "Excluir",
+      "deleteFailed": "Não foi possível excluir os documentos salvos. Tente novamente."
+    },
     "errorReportingConsent": {
       "title": "Ajude a melhorar o ZKPassport",
-      "description": "Ajude-nos a melhorar o app compartilhando relatórios anônimos de falhas.",
+      "description": "Ajude-nos a melhorar o app compartilhando relatórios anônimos de falhas e de uso, incluindo os desta sessão.",
       "disclaimer": "Esses relatórios nunca incluem sua identidade ou dados pessoais, apenas metadados técnicos.",
       "sendReports": "Enviar relatórios",
       "notNow": "Agora não"
@@ -60,19 +84,19 @@
   "nfcReading": {
     "readyToScan": "Pronto para escanear",
     "holdPhone": "Segure o celular contra seu documento.",
-    "readingCommon": "Lendo Dados Comuns...",
-    "readingMRZ": "Lendo Código...",
+    "readingCommon": "Lendo seu documento...",
+    "readingMRZ": "Lendo seus dados...",
     "readingPhoto": "Lendo Foto...",
-    "readingPortrait": "Lendo Retrato...",
-    "readingSignature": "Lendo Assinatura...",
-    "readingSecurityOptions": "Lendo opções de Segurança...",
-    "readingPublicKey": "Lendo Chave Pública...",
-    "readingSecurityData": "Lendo Dados de Segurança...",
+    "readingPortrait": "Lendo sua foto...",
+    "readingSignature": "Lendo dados de segurança...",
+    "readingSecurityOptions": "Lendo dados de segurança...",
+    "readingPublicKey": "Lendo dados de segurança...",
+    "readingSecurityData": "Lendo dados de segurança...",
     "authenticating": "Mantenha firme",
-    "authenticationFailed": "Autenticação falhou",
-    "paceFailed": "Autenticação PACE falhou, mudando para BAC",
-    "readingPhotoDetails": "Lendo detalhes da Foto...",
-    "passportReadFailed": "Leitura do documento falhou",
+    "authenticationFailed": "Não foi possível conectar ao chip",
+    "paceFailed": "Tentando outra forma de conexão...",
+    "readingPhotoDetails": "Lendo sua foto...",
+    "passportReadFailed": "Não foi possível ler seu documento",
     "passportScanned": "Documento escaneado com sucesso",
     "scanning": "Escaneando...",
     "reading": "Lendo...",
@@ -82,24 +106,32 @@
       "title": "Conexão perdida",
       "retag1": "Coloque o celular de volta no documento para continuar",
       "retag2": "Mantenha o celular firme sobre o documento",
-      "retag3": "Última tentativa - segure o celular firmemente sobre o documento",
+      "retag3": "Última tentativa. Segure o celular firmemente sobre o documento.",
       "maxRetries": "Não foi possível reconectar. Por favor, tente novamente."
     },
     "tagReconnected": "Reconectado! Continuando escaneamento...",
     "tagReconnectedTitle": "Reconectado",
-    "wrongTagRetag": "Tag incorreta detectada. Coloque o celular sobre seu documento."
+    "continuing": {
+      "title": "Quase pronto",
+      "message": "Mantenha o telefone sobre o documento. A leitura continua em instantes."
+    },
+    "wrongTagRetag": "Outro chip foi detectado. Coloque o celular sobre seu documento."
   },
   "IDSelectedCard": {
-    "title": "Documento Selecionado",
-    "infoText": "As informações do seu documento são armazenadas localmente no seu celular."
+    "title": "Seu documento",
+    "infoText": "As informações do seu documento são armazenadas localmente no seu celular.",
+    "notAccepted": "Não aceito aqui"
   },
   "AccessRequestHeader": {
-    "trustedDomain": "Domínio confiável",
-    "untrustedDomain": "Domínio não confiável, tenha cuidado!"
+    "trustedDomain": "Site verificado",
+    "devMode": "Modo de desenvolvimento",
+    "untrustedOrigin": "Aberto a partir de {{origin}}, não {{domain}}. Continue por sua conta e risco",
+    "unverifiedDomain": "Não foi possível verificar este site"
   },
   "LoadingOverlay": {
     "verification": "<bold>Verificação</bold> em andamento",
-    "pleaseKeepPhoneAwake": "Por favor, mantenha a tela do celular ligada durante este processo"
+    "pleaseKeepPhoneAwake": "Por favor, mantenha a tela do celular ligada durante este processo",
+    "downloadingProofData": "Baixando o que seu celular precisa para verificar seu documento. Isso acontece apenas uma vez."
   },
   "onboardingModal": {
     "startScan": "Iniciar escaneamento",
@@ -161,265 +193,149 @@
         "cannotBeRecreated": "Não pode ser recriado a partir dos dados do documento",
         "yourIdentityRemainsFullyPrivate": "Sua identidade permanece totalmente privada",
         "descriptions": {
-          "notLinkableByAnyone": "Ninguém, nem o site, nem o ZKPassport, nem o governo emissor pode vincular esta prova a você.",
-          "notLinkableAcrossWebsites": "Nem o site, nem o ZKPassport, nem o governo emissor pode vincular esta prova a você.",
-          "cannotBeRecreated": "Mesmo alguém que já tenha os detalhes do seu documento não pode gerar este identificador.",
+          "notLinkableByAnyone": "Ninguém, nem o site, nem o ZKPassport, nem o governo emissor pode vincular esta verificação a você.",
+          "notLinkableAcrossWebsites": "Nem o site, nem o ZKPassport, nem o governo emissor podem vincular esta verificação a você.",
+          "cannotBeRecreated": "Mesmo alguém que já tenha os detalhes do seu documento não pode recriar este identificador.",
           "yourIdentityRemainsFullyPrivate": "Apenas o fato de que você atende aos requisitos do site é revelado. Nada mais."
         }
       }
     }
   },
   "UnableToContinue": {
-    "title": "Não é possível continuar",
-    "description": "Você não pode continuar porque não atende aos requisitos. Seus dados permanecerão no seu celular e não serão compartilhados."
+    "title": "Você não pode continuar com este documento",
+    "description": "Seu documento não atende às regras abaixo. Nada sobre você é revelado."
   },
-  "VerificationCriteriaList": {
-    "title": "Informações Solicitadas",
-    "subtitle": "Este site solicitou verificar as seguintes informações:"
+  "requested": {
+    "or": "ou",
+    "thisWebsite": "este site",
+    "sharedTitle": "Compartilhado com {{name}}",
+    "checksTitle": "Verificado em modo privado",
+    "checksHint": "Só uma resposta <bold>sim ou não</bold> é revelada.",
+    "checksHintNothingRevealed": "Nada sobre você é revelado, só uma resposta <bold>sim ou não</bold>.",
+    "attachedTitle": "Válido apenas para",
+    "wallet": "Carteira",
+    "network": "Rede",
+    "data": "Dados",
+    "acceptedCountries": "Países aceitos ({{total}}): {{countries}}",
+    "excludedCountries": "Países bloqueados ({{total}}): {{countries}}",
+    "sanctionsCountryLists": "Verificado nas listas de sanções de: {{countries}}",
+    "genderValues": {
+      "male": "Masculino",
+      "female": "Feminino",
+      "other": "Outro"
+    },
+    "fields": {
+      "fullname": "Nome completo",
+      "firstname": "Primeiro nome",
+      "lastname": "Sobrenome",
+      "birthdate": "Data de nascimento",
+      "age": "Idade",
+      "gender": "Gênero",
+      "nationality": "Nacionalidade",
+      "issuing_country": "Documento emitido por",
+      "document_type": "Tipo de documento",
+      "document_number": "Número do documento",
+      "expiry_date": "Data de vencimento"
+    },
+    "checks": {
+      "sanctions": "Você não está em nenhuma lista de sanções",
+      "facematch": "Seu rosto corresponde à foto do seu documento",
+      "validId": "Você possui um passaporte ou documento de identidade válido e não vencido",
+      "age": {
+        "eq": "Você tem exatamente {{value}} anos",
+        "gte": "Você tem {{value}} anos ou mais",
+        "gt": "Você tem mais de {{value}} anos",
+        "lte": "Você tem {{value}} anos ou menos",
+        "lt": "Você tem menos de {{value}} anos",
+        "range": "Você tem entre {{min}} e {{max}} anos"
+      },
+      "birthdate": {
+        "eq": "Você nasceu em {{value}}",
+        "gte": "Você nasceu em {{value}} ou depois",
+        "gt": "Você nasceu depois de {{value}}",
+        "lte": "Você nasceu em {{value}} ou antes",
+        "lt": "Você nasceu antes de {{value}}",
+        "range": "Você nasceu entre {{min}} e {{max}}"
+      },
+      "expiry_date": {
+        "eq": "Seu documento vence em {{value}}",
+        "gte": "Seu documento é válido pelo menos até {{value}}",
+        "gt": "Seu documento é válido depois de {{value}}",
+        "lte": "Seu documento vence em {{value}} ou antes",
+        "lt": "Seu documento vence antes de {{value}}",
+        "range": "Seu documento vence entre {{min}} e {{max}}"
+      },
+      "nationality": {
+        "eq": "Você é cidadão de {{value}}",
+        "in": "Você é cidadão de um país aceito",
+        "inFew": "Você é cidadão de {{countries}}",
+        "out": "Sua nacionalidade não está na lista de países bloqueados",
+        "outFew": "Você não é cidadão de {{countries}}"
+      },
+      "issuing_country": {
+        "eq": "Seu documento foi emitido por {{value}}",
+        "in": "Seu documento foi emitido por um país aceito",
+        "inFew": "Seu documento foi emitido por {{countries}}",
+        "out": "Seu documento não foi emitido por um país bloqueado",
+        "outFew": "Seu documento não foi emitido por {{countries}}"
+      },
+      "gender": {
+        "eq": "Seu gênero é {{value}}"
+      },
+      "fullname": {
+        "eq": "Seu nome completo é {{value}}"
+      },
+      "firstname": {
+        "eq": "Seu primeiro nome é {{value}}"
+      },
+      "lastname": {
+        "eq": "Seu sobrenome é {{value}}"
+      },
+      "document_type": {
+        "eq": "Seu documento é um {{value}}"
+      },
+      "document_number": {
+        "eq": "O número do seu documento é {{value}}"
+      }
+    }
   },
   "accessRequest": {
+    "memoryTooLow": "Seu celular não tem memória suficiente para concluir esta verificação.",
     "privacyLinkText": "Saiba mais sobre privacidade aqui",
+    "cameraReadIos": "Este documento foi lido pela câmera deste iPhone. {{recipient}} verá isso e que o telefone é um iPhone.",
+    "cameraReadAndroid": "Este documento foi lido pela câmera deste telefone Android. {{recipient}} verá isso e que o telefone usa Android.",
     "title": "Um site está solicitando acesso às suas informações",
     "verifying": "Verificando...",
     "keepPhoneAwake": "Por favor, mantenha a tela do celular ligada durante este processo",
     "done": "Pronto!",
     "doneDescription": "Você pode voltar ao site agora.",
-    "wouldLikeToProve": "Informações solicitadas",
     "purpose": "Finalidade: {{purpose}}",
-    "domainNotVerified": "Não conseguimos verificar o domínio do site. Você pode estar enfrentando um problema de conexão ou o site não é confiável.",
-    "domainNotVerifiedTitle": "Domínio não verificado",
-    "domainVerifyingTitle": "Verificando domínio...",
-    "domainVerifying": "Estamos verificando se o domínio do site é o correto. Por favor, aguarde alguns segundos.",
+    "domainNotVerified": "Não conseguimos confirmar qual site está fazendo a solicitação. Pode ser um problema de conexão, ou o site pode não ser confiável.",
+    "domainNotVerifiedTitle": "Site não verificado",
+    "untrustedOriginTitle": "Site não confiável",
+    "untrustedOriginMessage": "Esta solicitação diz vir de {{domain}}, mas foi aberta a partir de {{origin}}. Continue apenas se estiver testando sua própria integração.",
+    "domainVerifyingTitle": "Verificando o site...",
+    "domainVerifying": "Confirmando qual site está fazendo a solicitação. Isso leva alguns segundos.",
     "purposeTitle": "Finalidade",
     "purposeTooltip": "Porque o serviço precisa das suas informações e como elas serão usadas.",
     "usingID": "Usando documento",
     "selectID": "Selecionar documento",
-    "criteriaNotMet": "Seu documento não atende a este requisito",
-    "criteriaNotMetTitle": "Você não atende aos critérios",
-    "criteriaNotMetDescription": "Alguns critérios não são atendidos pelo seu documento",
-    "verifyingSignature": "Verificando assinatura ({{index}}/2)...",
-    "verifyingIntegrity": "Verificando dados do documento...",
+    "verifyingSignature": "Verificando se seu documento é autêntico ({{index}}/2)...",
+    "verifyingIntegrity": "Verificando os dados do seu documento...",
     "verifyingBind": "Vinculando dados...",
-    "verifyingAge": "Verificando idade...",
-    "verifyingBirthdate": "Verificando data de nascimento...",
-    "verifyingDisclose": "Preparando divulgação...",
-    "verifyingExclusionIssuingCountry": "Verificando exclusão do país emissor...",
-    "verifyingExclusionNationality": "Verificando exclusão de nacionalidade...",
-    "verifyingInclusionIssuingCountry": "Verificando inclusão do país emissor...",
-    "verifyingInclusionNationality": "Verificando inclusão de nacionalidade...",
+    "verifyingAge": "Verificando sua idade...",
+    "verifyingBirthdate": "Verificando sua data de nascimento...",
+    "verifyingDisclose": "Preparando os dados para compartilhar...",
+    "verifyingExclusionIssuingCountry": "Verificando o país emissor...",
+    "verifyingExclusionNationality": "Verificando sua nacionalidade...",
+    "verifyingInclusionIssuingCountry": "Verificando o país emissor...",
+    "verifyingInclusionNationality": "Verificando sua nacionalidade...",
     "sendingProof": "Enviando resultados...",
-    "compressingProof": "Comprimindo prova...",
-    "verifyingExclusionSanctions": "Verificando exclusão de listas de sanções...",
-    "verifyingFaceMatch": "Verificando FaceMatch...",
+    "compressingProof": "Preparando o resultado...",
+    "verifyingExclusionSanctions": "Verificando listas de sanções...",
+    "verifyingFaceMatch": "Verificando a correspondência do seu rosto...",
     "preparingOuterProof": "Preparando a etapa final...",
     "unverified": "Este site não é verificado"
-  },
-  "accessItemLabel": {
-    "validId": "Você possui um documento válido",
-    "result": "Resultado",
-    "criteria": "Critérios",
-    "yes": "Sim",
-    "no": "Você <bold>não atende</bold> aos critérios do site",
-    "passed": "Aprovado",
-    "failed": "Reprovado",
-    "birthdate": {
-      "eq": "Você nasceu em {{date}}?",
-      "disclose": "Qual é a sua data de nascimento?",
-      "range": "Você nasceu entre {{min}} e {{max}}?",
-      "gt": "Você nasceu depois de {{date}}?",
-      "gte": "Você nasceu em ou depois de {{date}}?",
-      "lt": "Você nasceu antes de {{date}}?",
-      "lte": "Você nasceu em ou antes de {{date}}?"
-    },
-    "gender": {
-      "eq": "Você é {{gender}}?",
-      "disclose": "Qual é o seu gênero?"
-    },
-    "issuing_country": {
-      "eq": "Seu documento foi emitido por {{country}}?",
-      "disclose": "Qual é o país que emitiu seu documento?",
-      "in": "Seu documento foi emitido por um dos {{countries}} países?",
-      "out": "Seu documento não foi emitido por um dos seguintes países?"
-    },
-    "nationality": {
-      "eq": "Sua nacionalidade é {{country}}?",
-      "disclose": "Qual é a sua nacionalidade?",
-      "in": "Você é cidadão de um dos seguintes países?",
-      "out": "Você não é cidadão de um dos seguintes países?"
-    },
-    "expiry_date": {
-      "eq": "Seu documento é válido até {{date}}?",
-      "disclose": "Qual é a data de validade do seu documento?",
-      "range": "Seu documento é válido entre {{min}} e {{max}}?",
-      "gt": "Seu documento é válido após {{date}}?",
-      "gte": "Seu documento é válido em ou após {{date}}?",
-      "lt": "Seu documento é válido até {{date}}?",
-      "lte": "Seu documento é válido até pelo menos {{date}}?"
-    },
-    "age": {
-      "eq": "Você tem {{age}} anos?",
-      "range": "Você tem entre {{min}} e {{max}} anos?",
-      "gt": "Você tem mais de {{age}} anos?",
-      "gte": "Você tem {{age}} anos ou mais?",
-      "lt": "Você tem menos de {{age}} anos?",
-      "lte": "Você tem {{age}} anos ou menos?",
-      "disclose": "Qual é a sua idade exata?"
-    },
-    "document_number": {
-      "eq": "O número do seu documento é {{number}}?",
-      "disclose": "Qual é o número do seu documento?"
-    },
-    "document_type": {
-      "disclose": "Que tipo de documento você tem?"
-    },
-    "fullname": {
-      "eq": "Seu nome completo é {{name}}?",
-      "disclose": "Qual é o seu nome completo?"
-    },
-    "firstname": {
-      "eq": "Seu primeiro nome é {{name}}?",
-      "disclose": "Qual é o seu primeiro nome?"
-    },
-    "lastname": {
-      "eq": "Seu sobrenome é {{name}}?",
-      "disclose": "Qual é o seu sobrenome?"
-    },
-    "bind": {
-      "user_address": "Vincular sua carteira a esta verificação",
-      "chain": "Anexar a uma blockchain específica",
-      "custom_data": "Anexar dados a esta verificação"
-    },
-    "sanctions": {
-      "question": "Você está listado em alguma lista de sanções dos países ou autoridades selecionados?"
-    },
-    "facematch": "Você é a pessoa na foto do seu documento?"
-  },
-  "accessItemDescription": {
-    "validId": "Nada mais será revelado",
-    "validId_past": "Nada mais foi revelado",
-    "yes": "Sim",
-    "birthdate": {
-      "eq": "Sua data de nascimento será revelada.",
-      "eq_past": "Sua data de nascimento foi revelada",
-      "disclose": "Sua data de nascimento será revelada.",
-      "disclose_past": "Sua data de nascimento foi revelada",
-      "range": "Apenas <bold>Sim</bold> será revelado, mas não sua data de nascimento real.",
-      "range_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua data de nascimento real",
-      "gt": "Apenas <bold>Sim</bold> será revelado, mas não sua data de nascimento real.",
-      "gt_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua data de nascimento real",
-      "gte": "Apenas <bold>Sim</bold> será revelado, mas não sua data de nascimento real.",
-      "gte_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua data de nascimento real",
-      "lt": "Apenas <bold>Sim</bold> será revelado, mas não sua data de nascimento real.",
-      "lt_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua data de nascimento real",
-      "lte": "Apenas <bold>Sim</bold> será revelado, mas não sua data de nascimento real.",
-      "lte_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua data de nascimento real"
-    },
-    "gender": {
-      "eq": "Seu gênero será revelado.",
-      "eq_past": "Seu gênero foi revelado",
-      "disclose": "Seu gênero será revelado.",
-      "disclose_past": "Seu gênero foi revelado"
-    },
-    "issuing_country": {
-      "eq": "O país que emitiu seu documento será revelado.",
-      "eq_past": "O país que emitiu seu documento foi revelado",
-      "disclose": "O país que emitiu seu documento será revelado.",
-      "disclose_past": "O país que emitiu seu documento foi revelado",
-      "in": "Apenas <bold>Sim</bold> será revelado, mas não seu país emissor real.\n\n<bold>Lista de países:</bold>\n{{countries}}",
-      "in_past": "Apenas <bold>Sim</bold> foi revelado, mas não seu país emissor real\n\n<bold>Lista de países:</bold>\n{{countries}}",
-      "out": "Apenas <bold>Sim</bold> será revelado, mas não seu país emissor real.\n\n<bold>Lista de países:</bold>\n{{countries}}",
-      "out_past": "Apenas <bold>Sim</bold> foi revelado, mas não seu país emissor real\n\n<bold>Lista de países:</bold>\n{{countries}}"
-    },
-    "nationality": {
-      "eq": "Sua nacionalidade será revelada.",
-      "eq_past": "Sua nacionalidade foi revelada",
-      "disclose": "Sua nacionalidade será revelada.",
-      "disclose_past": "Sua nacionalidade foi revelada",
-      "in": "Apenas <bold>Sim</bold> será revelado, mas não sua nacionalidade real.\n\n<bold>Lista de países:</bold>\n{{countries}}",
-      "in_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua nacionalidade real\n\n<bold>Lista de países:</bold>\n{{countries}}",
-      "out": "Apenas <bold>Sim</bold> será revelado, mas não sua nacionalidade real.\n\n<bold>Lista de países:</bold>\n{{countries}}",
-      "out_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua nacionalidade real\n\n<bold>Lista de países:</bold>\n{{countries}}"
-    },
-    "expiry_date": {
-      "eq": "A data de validade do seu documento será revelada.",
-      "eq_past": "A data de validade do seu documento foi revelada",
-      "disclose": "A data de validade do seu documento será revelada.",
-      "disclose_past": "A data de validade do seu documento foi revelada",
-      "range": "Apenas <bold>Sim</bold> será revelado, mas não sua data de validade real.",
-      "range_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua data de validade real",
-      "gt": "Apenas <bold>Sim</bold> será revelado, mas não sua data de validade real.",
-      "gt_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua data de validade real",
-      "gte": "Apenas <bold>Sim</bold> será revelado, mas não sua data de validade real.",
-      "gte_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua data de validade real",
-      "lt": "Apenas <bold>Sim</bold> será revelado, mas não sua data de validade real.",
-      "lt_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua data de validade real",
-      "lte": "Apenas <bold>Sim</bold> será revelado, mas não sua data de validade real.",
-      "lte_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua data de validade real"
-    },
-    "age": {
-      "eq": "Sua idade exata será revelada.",
-      "eq_past": "Sua idade exata foi revelada",
-      "range": "Apenas <bold>Sim</bold> será revelado, mas não sua idade real.",
-      "range_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua idade real",
-      "gt": "Apenas <bold>Sim</bold> será revelado, mas não sua idade real.",
-      "gt_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua idade real",
-      "gte": "Apenas <bold>Sim</bold> será revelado, mas não sua idade real.",
-      "gte_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua idade real",
-      "lt": "Apenas <bold>Sim</bold> será revelado, mas não sua idade real.",
-      "lt_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua idade real",
-      "lte": "Apenas <bold>Sim</bold> será revelado, mas não sua idade real.",
-      "lte_past": "Apenas <bold>Sim</bold> foi revelado, mas não sua idade real",
-      "disclose": "Sua idade exata será revelada.",
-      "disclose_past": "Sua idade exata foi revelada"
-    },
-    "document_number": {
-      "eq": "O número do seu documento será revelado.",
-      "eq_past": "O número do seu documento foi revelado",
-      "disclose": "O número do seu documento será revelado.",
-      "disclose_past": "O número do seu documento foi revelado"
-    },
-    "document_type": {
-      "eq": "O tipo do seu documento é {{type}}?",
-      "eq_past": "O tipo do seu documento foi revelado (Passaporte, Documento de Identidade ou Autorização de Residência).",
-      "disclose": "O tipo do seu documento será revelado (Passaporte, Documento de Identidade ou Autorização de Residência).",
-      "disclose_past": "O tipo do seu documento foi revelado (Passaporte, Documento de Identidade ou Autorização de Residência)."
-    },
-    "fullname": {
-      "eq": "Seu nome completo oficial será revelado.",
-      "eq_past": "Seu nome completo oficial foi revelado",
-      "disclose": "Seu nome completo oficial será revelado.",
-      "disclose_past": "Seu nome completo oficial foi revelado"
-    },
-    "firstname": {
-      "eq": "Seu primeiro nome será revelado.",
-      "eq_past": "Seu primeiro nome foi revelado",
-      "disclose": "Apenas seu primeiro nome será revelado (não inclui nome do meio ou outros nomes).",
-      "disclose_past": "Apenas seu primeiro nome foi revelado (não inclui nome do meio ou outros nomes)"
-    },
-    "lastname": {
-      "eq": "Seu sobrenome será revelado.",
-      "eq_past": "Seu sobrenome foi revelado",
-      "disclose": "Apenas seu sobrenome será revelado (não inclui primeiro nome ou nome do meio).",
-      "disclose_past": "Apenas seu sobrenome foi revelado (não inclui primeiro nome ou nome do meio)"
-    },
-    "bind": {
-      "user_address": "O endereço da sua carteira será vinculado a esta prova.",
-      "user_address_past": "O endereço da sua carteira foi vinculado a esta prova.",
-      "chain": "A verificação será vinculada a esta blockchain.",
-      "chain_past": "A verificação foi vinculada a esta blockchain.",
-      "custom_data": "A verificação incluirá os seguintes dados: {{data}}.",
-      "custom_data_past": "A verificação incluiu os seguintes dados: {{data}}."
-    },
-    "sanctions": {
-      "bool": "Apenas <bold>Sim</bold> será revelado, nenhum dado pessoal ou de correspondência de lista é compartilhado.",
-      "bool_past": "Apenas <bold>Sim</bold> foi revelado, nenhum dado pessoal ou de correspondência de lista foi compartilhado.",
-      "all": "Apenas <bold>Sim</bold> será revelado, nenhum dado pessoal ou de correspondência de lista é compartilhado.\n\n<bold>Verificando de forma privada</bold> contra todas as listas de sanções disponíveis via API OpenSanctions, que cobre listas de sanções dos EUA, UE, Reino Unido, Suíça e outros",
-      "all_past": "Apenas <bold>Sim</bold> foi revelado, nenhum dado pessoal ou de correspondência de lista foi compartilhado.\n\n<bold>Verificado de forma privada</bold> contra todas as listas de sanções disponíveis via API OpenSanctions, que cobre listas de sanções dos EUA, UE, Reino Unido, Suíça e outros",
-      "countries": "Apenas <bold>Sim</bold> será revelado, nenhum dado pessoal ou de correspondência de lista é compartilhado.\n\n<bold>Verificando de forma privada</bold> contra listas de sanções dos seguintes países: {{countries}}",
-      "countries_past": "Apenas <bold>Sim</bold> foi revelado, nenhum dado pessoal ou de correspondência de lista foi compartilhado.\n\n<bold>Verificado de forma privada</bold> contra listas de sanções dos seguintes países: {{countries}}"
-    },
-    "facematch": "O FaceMatch Privado realiza uma verificação de vivacidade e compara seu rosto com a foto do seu documento.",
-    "facematch_past": "O FaceMatch Privado realizou uma verificação de vivacidade e comparou seu rosto com a foto do seu documento."
   },
   "eventPage": {
     "title": {
@@ -432,27 +348,38 @@
       "lostConnection": "Conexão com a internet perdida",
       "deleteId": "O documento selecionado foi excluído com sucesso",
       "deleteWrong": "Ops! Algo deu errado, tente novamente mais tarde",
-      "verified": "Você está verificado!",
+      "verified": "Verificação concluída",
       "notSuccessful": "Verificação não bem-sucedida",
-      "chipNotDetected": "Chip não detectável",
-      "docNotSupported": "Documento não suportado"
+      "chipNotDetected": "Chip não detectado",
+      "docNotSupported": "Documento não suportado",
+      "credentialNotAccepted": "Documento não aceito",
+      "chipFound": "Seu documento tem um chip"
     },
     "description": {
       "success": "Lemos os detalhes do seu documento corretamente. Você pode continuar com a verificação.",
+      "successWithRequest": "Lemos os detalhes do seu documento corretamente. Continuando com a verificação para {{domain}}.",
+      "supportUnknown": "Seu documento foi lido, mas ainda não confirmamos que é suportado. Isso acontece offline ou quando ainda não suportamos o emissor. Verificaremos de novo na próxima vez que você usá-lo.",
       "mrz": "Seu documento foi escaneado com sucesso e está pronto para ser usado na verificação.",
       "nfc": "O chip do seu documento foi escaneado com sucesso.",
-      "nfcFailed": "Detectamos o chip no seu documento, mas não conseguimos completar o escaneamento. O chip pode estar danificado ou não respondendo corretamente.",
+      "nfcFailed": "Encontramos o chip, mas não conseguimos terminar a leitura. Segure o celular parado sobre o documento e tente novamente.",
       "notSupported": "Este documento ainda não é suportado devido à falta de informações da autoridade emissora. Salvamos no app mesmo assim, fique de olho nas atualizações do app.",
-      "notSupportedIntent": "Não é possível gerar uma prova de verificação porque o certificado da autoridade emissora não é suportado atualmente.",
-      "expiredId": "Seu documento expirou, então você não pode gerar uma verificação. Por favor, escaneie um documento atualizado para continuar com o processo de verificação.",
+      "notSupportedIntent": "Este documento ainda não pode ser usado porque a autoridade emissora não é suportada.",
+      "expiredId": "Seu documento expirou, então não pode ser usado na verificação. Escaneie um documento válido para continuar.",
       "somethingWrong": "O app não pôde continuar porque a conexão foi interrompida.",
       "lostConnection": "Sua conexão com a internet foi interrompida.",
       "deleteId": "O documento selecionado foi excluído com sucesso",
       "deleteWrong": "Ops! Algo deu errado, tente novamente mais tarde",
-      "verified": "Suas informações atenderam a todos os critérios exigidos. A verificação foi bem-sucedida.",
-      "notSuccessful": "Você não atendeu aos requisitos de verificação, então não poderá prosseguir. Isso pode limitar o acesso a determinados conteúdos, recursos ou serviços.",
-      "chipNotDetected": "Não conseguimos detectar o chip no seu documento. Ele pode estar danificado ou ilegível.",
-      "docNotSupported": "Este documento não contém chip NFC, então não pode ser usado com este app."
+      "verified": "Seu documento atendeu a todos os requisitos.",
+      "notSuccessful": "Seu documento não atendeu aos requisitos, então você não pode continuar neste site.",
+      "chipNotDetected": "Não encontramos o chip no seu documento. Tire a capinha do celular, deite o celular sobre o documento e tente novamente.",
+      "docNotSupported": "Este documento não contém chip NFC, então não pode ser usado com este app.",
+      "credentialNotAccepted": "Este serviço só aceita documentos lidos pelo chip. O documento que você adicionou foi lido pela câmera, então não pode ser usado aqui. Adicione um passaporte ou documento de identidade com chip para continuar.",
+      "credentialNotAcceptedNone": "Este serviço ainda não pode aceitar um documento deste app.",
+      "credentialNotAcceptedNationality": "Este pedido pergunta sobre sua nacionalidade, que o documento adicionado não mostra. A carteira de motorista, e alguns documentos de identidade lidos pela câmera, não a mostram. Adicione um passaporte ou uma carteira de identidade nacional para continuar.",
+      "credentialNotAcceptedSalted": "Este pedido precisa de um documento lido pelo chip. Adicione um passaporte ou documento de identidade com chip para continuar.",
+      "credentialNotAcceptedCameraOnly": "Este serviço só aceita documentos lidos pela câmera. Adicione seu documento pela câmera para continuar.",
+      "credentialNotAcceptedScheme": "Este serviço não aceita a forma como seus documentos foram lidos. Adicione outro passaporte ou documento de identidade para continuar.",
+      "chipFound": "Ler o chip prova que seu governo emitiu este documento, o que mais serviços aceitam. Em seguida, encoste o celular no documento para lê-lo. Se o chip não puder ser lido, você pode usar a leitura pela câmera."
     },
     "secondaryText": {
       "somethingWrong": "Por favor, <bold>atualize o app</bold> para continuar.",
@@ -513,6 +440,28 @@
     "successfullyCompleted": "<bold>FaceMatch Privado</bold> concluído com sucesso",
     "facialDataSecure": "Seus dados faciais permanecem seguros no seu dispositivo.",
     "generatingAttestation": "Processando...",
+    "download": {
+      "title": "Preparando o Private FaceMatch",
+      "description": "Baixando os dados de verificação facial ({{size}} MB). Isso acontece apenas uma vez.",
+      "failed": "O download falhou. Verifique sua conexão e tente novamente.",
+      "noSpace": "Armazenamento insuficiente. Libere {{size}} MB e tente novamente."
+    },
+    "onboarding": {
+      "title": "Private FaceMatch",
+      "description": "Agora, uma rápida verificação do rosto para confirmar que este documento é seu. Fazer agora poupa uma etapa depois. Seu rosto nunca sai do seu celular.",
+      "descriptionRequired": "Agora, uma rápida verificação do rosto para confirmar que este documento é seu. Seu rosto nunca sai do seu celular.",
+      "start": "Continuar com FaceMatch",
+      "skip": "Pular por enquanto",
+      "failedTitle": "Não foi possível concluir a verificação facial"
+    },
+    "attestationErrors": {
+      "playServices": "Atualize o Google Play e entre na sua conta, depois tente novamente.",
+      "notFromPlay": "Instale o ZKPassport pelo Google Play para usar a verificação facial.",
+      "network": "Sem conexão com a internet. Verifique e tente novamente.",
+      "tryLater": "A verificação do dispositivo está indisponível. Tente novamente em alguns minutos.",
+      "unsupportedDevice": "Este telefone não tem o hardware seguro exigido pela verificação facial.",
+      "unknown": "Não foi possível verificar este telefone. Tente novamente."
+    },
     "debug": {
       "leftEye": "Olho E",
       "rightEye": "Olho D",
@@ -533,7 +482,6 @@
     "idSelected": "Documento Selecionado",
     "unknown": "Desconhecido",
     "delete": "Excluir verificação",
-    "informationShared": "Informações Compartilhadas",
     "noVerificationTitle": "Nenhuma verificação ainda",
     "noVerificationDescription": "Da próxima vez que você fizer uma verificação, ela aparecerá aqui no seu histórico.",
     "loading": "Carregando...",
@@ -543,17 +491,17 @@
   "modals": {
     "checkPassport": {
       "title": {
-        "passport": "Verifique seu Passaporte",
-        "idCard": "Verifique seu Documento de Identidade",
-        "residencePermit": "Verifique sua Autorização de Residência"
+        "passport": "Seu passaporte tem um chip?",
+        "idCard": "Seu documento de identidade tem um chip?",
+        "residencePermit": "Sua autorização de residência tem um chip?"
       },
       "description": {
-        "passport": "Certifique-se de que seu Passaporte tem o <bold>símbolo NFC</bold>, geralmente <bold>na capa frontal</bold>.",
-        "idCard": "Certifique-se de que seu Documento de Identidade tem o <bold>símbolo NFC</bold>, geralmente na <bold>frente ou no verso do cartão</bold>.",
-        "residencePermit": "Certifique-se de que sua Autorização de Residência tem o <bold>símbolo NFC</bold>, geralmente na <bold>frente ou no verso do cartão</bold>."
+        "passport": "Procure este símbolo, que costuma ficar na capa.",
+        "idCard": "Procure este símbolo, que costuma ficar na frente ou no verso do cartão.",
+        "residencePermit": "Procure este símbolo, que costuma ficar na frente ou no verso do cartão."
       },
-      "yesIHaveIt": "Sim, eu tenho",
-      "noIDontHaveIt": "Não, eu não tenho"
+      "yesIHaveIt": "Sim",
+      "noIDontHaveIt": "Não"
     },
     "deleteID": {
       "title": "Excluir Documento?",
@@ -574,13 +522,17 @@
       "apply_other": "Aplicar ({{count}})"
     },
     "incompatibleSdk": {
-      "title": "Versão do SDK Incompatível",
-      "description": "O serviço ao qual você está tentando se conectar está usando a versão {{sdkVersion}} do SDK, enquanto este app suporta versões de {{minVersion}} a {{maxVersion}}. O serviço precisa atualizar para uma versão suportada.",
-      "disclaimer": "Você pode entrar em contato com a equipe de suporte do serviço e pedir que atualizem a integração"
+      "title": "Versão incompatível",
+      "description": "O serviço ao qual você está se conectando está usando uma versão mais antiga do ZKPassport que não é mais compatível com este app.",
+      "disclaimer": "Entre em contato com a equipe de suporte do serviço e peça que atualizem a integração",
+      "updateTitle": "Atualização necessária",
+      "updateDescription": "O serviço ao qual você está se conectando requer uma versão mais recente do ZKPassport. Atualize o app para a versão mais recente para continuar.",
+      "updateButton": "Atualizar o app"
     },
     "certificateMissing": {
       "title": "Certificado Ausente",
       "description": "Nosso registro de certificados atualmente não suporta este documento. Você pode nos ajudar a adicionar suporte enviando um relatório. Nenhum dado sensível será enviado.",
+      "cameraInstead": "Você ainda pode adicioná-lo lendo a página impressa com a câmera.",
       "sendReport": "Enviar Relatório",
       "notNow": "Agora não"
     },
@@ -590,9 +542,16 @@
     },
     "errorReport": {
       "title": "Relatório de Erro Enviado",
-      "description": "Obrigado por nos ajudar a melhorar o app. Usaremos estas informações para corrigir o problema.",
+      "description": "Obrigado por nos ajudar a melhorar o app. Se entrar em contato conosco para obter ajuda, informe o ID do erro abaixo.",
+      "errorId": "ID do Erro",
       "dismiss": "Dispensar"
     }
+  },
+  "updates": {
+    "updateRequired": "Atualização necessária",
+    "newVersion": "Uma nova versão do ZKPassport está disponível. Atualize para a versão mais recente (v{{version}} ou superior) para continuar usando o app.",
+    "mandatory": "Esta atualização é necessária para manter o acesso e garantir a compatibilidade.",
+    "update": "Atualizar agora"
   },
   "passportView": {
     "yourIDs": "Seus Documentos",
@@ -609,7 +568,8 @@
     "documentType": {
       "passport": "Passaporte",
       "idCard": "Documento de Identidade",
-      "residencePermit": "Autorização de Residência"
+      "residencePermit": "Autorização de Residência",
+      "drivingLicense": "Carteira de motorista"
     },
     "idIsGenuine": "Documento é Genuíno",
     "name": "Nome",
@@ -621,11 +581,31 @@
     "passportNumber": "Número do Documento",
     "passportExpiry": "Data de Validade",
     "unsupportedMessage": "Este documento ainda não pode ser usado para verificação porque o certificado do país não está disponível.",
+    "verifiedByCamera": "Verificado pela câmera",
     "expiredMessage": "Este documento está expirado e não pode ser usado para verificação."
   },
   "scanning": {
+    "aadhaar": {
+      "title": "Leia o seu QR code Aadhaar",
+      "description": "Use o QR code seguro impresso no seu cartão ou carta Aadhaar, ou faça uma captura de ecrã do QR code na app mAadhaar e escolha-a aqui. Depois vai ler o seu rosto para o comparar com a foto do QR code.",
+      "scanCard": "Ler cartão ou carta",
+      "chooseScreenshot": "Escolher captura do mAadhaar",
+      "cameraHint": "Coloque o QR code dentro da moldura e mantenha-o firme. Toque para focar.",
+      "errors": {
+        "not_aadhaar": "Este não é um QR code seguro Aadhaar. Use o QR code grande do cartão, da carta ou da app mAadhaar.",
+        "unknown_key": "Este QR code não foi assinado por uma chave da UIDAI que a ZKPassport já conheça. Tente mais tarde, ou use o QR code da app mAadhaar.",
+        "noQrInImage": "Não foi encontrado nenhum QR code nesta imagem. Escolha uma captura que mostre todo o QR code.",
+        "keys_unavailable": "Não foi possível carregar as chaves da UIDAI. Verifique a sua ligação e tente novamente.",
+        "unreadable": "Não foi possível ler o QR code. Tente novamente.",
+        "signedOn": "(QR code assinado em {{date}}.)"
+      }
+    },
     "back": "Voltar",
     "chooseIDType": {
+      "aadhaar": {
+        "title": "Aadhaar",
+        "description": "Leia o QR code seguro do seu cartão Aadhaar, da sua carta ou da app mAadhaar"
+      },
       "title": "Escolha um tipo de documento",
       "passport": {
         "title": "Passaporte",
@@ -638,6 +618,132 @@
       "residencePermit": {
         "title": "Autorização de Residência",
         "description": "Documento/cartão que verifica a residência de um estrangeiro"
+      },
+      "drivingLicense": {
+        "title": "Carteira de motorista",
+        "description": "Carteira de motorista dos EUA ou do Canadá, lida pelo código de barras"
+      },
+      "issuedBy": "Emitido por {{country}}",
+      "blocked": {
+        "chipless": {
+          "title": "Esta solicitação exige um chip",
+          "description": "{{domain}} só aceita documentos lidos pelo chip, e este documento ({{document}}) não tem um, então não pode ser usado aqui. Você ainda pode adicioná-lo para serviços que aceitam a leitura pela câmera."
+        },
+        "chipUnverifiable": {
+          "title": "Este chip ainda não pode ser verificado",
+          "description": "{{domain}} só aceita documentos lidos pelo chip. Ainda não conseguimos verificar o chip deste tipo de documento ({{document}}) de {{country}}, então ele não pode ser usado aqui. Você ainda pode adicioná-lo lendo com a câmera, para serviços que aceitam isso."
+        },
+        "policy": {
+          "title": "Este documento não pode ser usado aqui",
+          "description": "{{domain}} não aceita a forma como este documento ({{document}}) seria verificado. Escolha outro documento para continuar."
+        },
+        "unsupported": {
+          "title": "Este documento ainda não pode ser lido",
+          "description": "Este tipo de documento ({{document}}) de {{country}} ainda não pode ser usado neste app. Escolha outro documento, se tiver."
+        },
+        "addAnyway": "Adicionar mesmo assim",
+        "yourCountry": "seu país"
+      },
+      "recommended": "Recomendado",
+      "noneOfThese": "Não tenho nenhum destes",
+      "none": {
+        "title": "Ainda não há outros documentos de {{country}}",
+        "description": "O ZKPassport ainda não consegue ler outros documentos de {{country}}. Se você tiver um documento de outro país, escolha esse país.",
+        "emptyTitle": "Documentos de {{country}} ainda não podem ser lidos",
+        "emptyDescription": "O ZKPassport ainda não consegue ler documentos de {{country}}. Se você tiver um documento de outro país, escolha esse país.",
+        "chooseCountry": "Escolher outro país",
+        "close": "Fechar"
+      }
+    },
+    "regularPassport": {
+      "back": "Voltar",
+      "camera": {
+        "passport": {
+          "step": "PÁGINA DA FOTO",
+          "find": {
+            "title": "Mostre a página da foto",
+            "hint": "Deixe-a plana e segure o celular firme"
+          },
+          "tilt": {
+            "title": "Pegue e incline",
+            "hint": "Devagar na sua direção e de volta · {{seconds}}s"
+          }
+        },
+        "card": {
+          "frontStep": "ETAPA 1 DE 2 · FRENTE",
+          "front": {
+            "title": "Mostre a frente",
+            "hint": "Segure pela borda, dentro do quadro"
+          },
+          "backStep": "ETAPA 2 DE 2 · VERSO",
+          "back": {
+            "title": "Agora o verso",
+            "hint": "Vire o cartão, do mesmo jeito"
+          },
+          "tilt": {
+            "title": "Incline devagar",
+            "hint": "Na sua direção e de volta · {{seconds}}s"
+          }
+        },
+        "tiltSlower": {
+          "title": "Um pouco mais devagar",
+          "hint": "Cerca de um segundo para cada lado · {{seconds}}s"
+        },
+        "finishing": {
+          "title": "Verificando os itens de segurança",
+          "hint": "Fique parado por um instante"
+        },
+        "sdk": {
+          "occlusion": "Mantenha os dedos na borda",
+          "tilt": "Continue inclinando devagar",
+          "nextPage": "Vire o cartão"
+        }
+      },
+      "preparing": "Preparando a câmera",
+      "loading": "Carregando… {{progress}}%",
+      "initializing": "Quase pronto...",
+      "scanning": "Lendo seu passaporte...",
+      "noData": "Não foi possível ler os dados do passaporte. Tente de novo com uma iluminação melhor.",
+      "cancelled": "Leitura cancelada",
+      "error": "Não foi possível ler o passaporte",
+      "rejectedTitle": "Passaporte não verificado",
+      "rejectedDescription": "A leitura não passou nas verificações do documento, então ele não foi adicionado.",
+      "rejections": {
+        "not_found": "O documento não foi encontrado no quadro: a imagem mostra o que a câmera viu. Mantenha no quadro só a página ou o lado pedido, sem nada por cima, e tente de novo.",
+        "mrz_missing": "As linhas de código (as que têm <<<) não puderam ser lidas.",
+        "document_type": "O tipo de documento não foi reconhecido.",
+        "mrz_invalid": "As linhas de código (as que têm <<<) não foram lidas corretamente. Coloque o documento sobre uma superfície plana com luz uniforme e tente novamente.",
+        "text_invalid": "Os dados impressos não correspondem às linhas de código (as que têm <<<).",
+        "text_unread": "Alguns dados impressos não puderam ser lidos com clareza: {{fields}}. Mantenha a página inteira no quadro, plana, com luz uniforme e sem reflexos, e tente de novo.",
+        "image_quality": "A imagem ficou desfocada, escura ou pequena demais. Segure o documento plano, com boa iluminação.",
+        "occluded": "Parte da página estava coberta. Segure o documento pelas bordas e não deixe nada sobre ele.",
+        "expired": "O documento está vencido.",
+        "authenticity_failed": "Não foi possível verificar os itens de segurança da página.",
+        "authenticity_timeout": "A verificação com inclinação não terminou a tempo. Quando o app pedir, pegue o documento pelas bordas e incline devagar, seguindo a animação, até ele avisar que terminou.",
+        "authenticity_unavailable": "Esta versão não consegue verificar os itens de segurança da página.",
+        "verification_missing": "As verificações do documento não foram executadas.",
+        "no_clean_read": "Não foi possível ler a página com clareza. Deixe-a plana, com luz uniforme e nada sobre ela, e tente de novo.",
+        "portrait_missing": "Não foi possível ler a foto do documento. Mantenha a página inteira com a foto no quadro, sem reflexo na foto, e tente de novo.",
+        "mrz_format": "As linhas de código deste cartão (as que têm <<<) estão num formato que o app ainda não usa.",
+        "sides_mismatch": "O verso do cartão não corresponde à frente. Leia os dois lados do mesmo cartão, começando pela frente.",
+        "authenticity_unchecked": "O app ainda não consegue verificar os itens de segurança deste cartão, então ele não pode ser adicionado pela câmera.",
+        "document_not_live": "A imagem pareceu uma cópia da página, não o documento em si. Lâmpadas de LED que piscam ou luzes com dimmer deixam listras na imagem que parecem iguais: leia o documento com luz natural ou sob uma lâmpada comum e tente de novo.",
+        "device_integrity": "Este celular parece estar modificado (com jailbreak ou root) ou usando uma câmera virtual, então não é possível adicionar documentos pela câmera nele.",
+        "issuer_unsupported": "Documentos deste emissor não podem ser adicionados pela câmera. Se você tiver outro documento, como um passaporte, adicione-o.",
+        "printed_unsupported": "Este cartão ainda não pode ser adicionado pela câmera. Se você tiver outro documento, como um passaporte, adicione-o.",
+        "printed_unread": "Alguns dados do cartão não puderam ser lidos: o número, o nome, a data de nascimento ou a data de validade. Coloque o cartão sobre uma superfície plana com luz uniforme, sem nada por cima, e tente novamente. Cartões com o nome impresso apenas em escrita não latina ainda não podem ser adicionados.",
+        "barcode_missing": "O código de barras no verso da carteira não foi lido. Vire o cartão quando for solicitado, mantenha todo o código de barras dentro do quadro, plano e sem reflexo, e tente novamente.",
+        "barcode_invalid": "O código de barras no verso da carteira não pôde ser usado. Só é possível adicionar carteiras dos EUA e do Canadá com data de validade válida."
+      },
+      "unreadFields": {
+        "name": "nome",
+        "dateOfBirth": "data de nascimento",
+        "documentNumber": "número do passaporte"
+      },
+      "card": {
+        "scanning": "Lendo seu cartão...",
+        "error": "Não foi possível ler o cartão",
+        "rejectedTitle": "Cartão não verificado"
       }
     },
     "prepareID": {
@@ -646,6 +752,10 @@
       "idCard": "Coloque seu <bold>Documento de Identidade com a face para cima</bold> em uma superfície plana. Quando estiver pronto, pressione <em>[Iniciar escaneamento]</em> e mova lentamente seu celular sobre o Documento de Identidade como mostrado acima.",
       "residencePermit": "Coloque sua <bold>Autorização de Residência com a face para cima</bold> em uma superfície plana. Quando estiver pronto, pressione <em>[Iniciar escaneamento]</em> e mova lentamente seu celular sobre ela como mostrado acima.",
       "startScan": "Iniciar escaneamento"
+    },
+    "checkingID": {
+      "title": "A verificar o seu documento",
+      "description": "O seu documento foi lido. Estamos a verificar se funciona com a aplicação."
     },
     "getReadyToScan": {
       "title": "Prepare-se para escanear",
@@ -720,6 +830,10 @@
         "description": "Este documento já está vinculado à sua conta. Para continuar, escaneie um documento válido diferente ou use o que já está vinculado.",
         "chooseAnother": "Escolher outro documento"
       },
+      "duplicateWithChip": {
+        "title": "Já adicionado com o chip",
+        "description": "Este documento já está no app, verificado pelo chip. Lê-lo com a câmera não acrescentaria nada, então use o que já foi adicionado."
+      },
       "mrzTimeout": {
         "title": "Código não detectado",
         "description": "Certifique-se de que seu documento tem o código e que ele está totalmente visível.",
@@ -728,7 +842,7 @@
       "nfcDisabled": {
         "title": "Ative o NFC para continuar",
         "description": "Para escanear o chip dentro do seu documento, você precisa ativar o NFC nas configurações do dispositivo.",
-        "disclaimer": "Clique no botão abaixo ou vá em Configurações > Conexões > NFC e ative, depois volte ao app.",
+        "disclaimer": "Toque no botão abaixo ou vá em Configurações > Conexões > NFC e ative, depois volte ao app.",
         "enableNFC": "Ativar NFC"
       },
       "nfcReady": {
@@ -737,14 +851,14 @@
         "startScan": "Iniciar escaneamento"
       },
       "mrzScanFailed": {
-        "title": "Escaneamento do código Falhou",
-        "description": "Houve um problema ao ler os dados do seu documento.",
+        "title": "Não foi possível ler o código",
+        "description": "Não conseguimos ler as linhas de código na parte de baixo do seu documento.",
         "sendReport": "Enviar Relatório",
         "enterManually": "Inserir Manualmente"
       },
       "nfcSystemFailure": {
         "title": "NFC não está funcionando no seu dispositivo",
-        "description": "O leitor NFC do seu celular parou de responder, então o app não pode continuar com o escaneamento.\n\nSe o problema persistir, <bold>reinicie seu dispositivo e tente novamente.</bold>"
+        "description": "O leitor NFC do seu celular parou de responder, então o escaneamento não pode continuar.\n\nSe o problema persistir, <bold>reinicie seu dispositivo e tente novamente.</bold>"
       },
       "wifiInterference": {
         "title": "Conexão instável",
@@ -753,7 +867,21 @@
     },
     "tryAgain": "Tentar novamente",
     "howToCheck": "Como verificar o símbolo NFC?",
-    "attemptOf": "Tentativa {{attempt}} de {{max}}"
+    "attemptOf": "Tentativa {{attempt}} de {{max}}",
+    "chooseCountry": {
+      "suggested": "Sugeridos",
+      "allCountries": "Todos os países",
+      "title": "Qual país emitiu seu documento?",
+      "description": "Antes de começar, vamos dizer como ele pode ser lido.",
+      "search": "Buscar países",
+      "notListed": "Meu país não está na lista"
+    },
+    "readPhotoPageInstead": "Ler com a câmera",
+    "useCameraRead": "Usar a leitura da câmera",
+    "readChip": "Ler o chip",
+    "noChip": "Meu documento não tem chip",
+    "idRead": "Documento lido",
+    "idAdded": "Documento adicionado"
   },
   "qrScanner": {
     "lightOn": "Ligar luz",
@@ -775,7 +903,9 @@
       "enableDevMode": "Ativar Modo Desenvolvedor",
       "enableDevModeDescription": "Isso permite pular a etapa de escaneamento do passaporte e utilizar dados simulados.",
       "loading": "Carregando passaportes simulados...",
-      "deleting": "Excluindo passaportes simulados..."
+      "deleting": "Excluindo passaportes simulados...",
+      "localCircuitsUrl": "URL dos circuitos locais",
+      "localCircuitsUrlDescription": "Buscar os circuitos de um computador na mesma rede Wi-Fi em vez da CDN (execute `npm run serve-circuits` no repositório circuits). Deixe vazio para usar a CDN."
     },
     "whatsNext": {
       "back": "Voltar",
@@ -784,7 +914,7 @@
       "steps": {
         "1": {
           "title": "Inicie uma verificação",
-          "description": "Quando um site pedir uma prova (ex: idade, nacionalidade, nome), simplesmente escaneie o código QR ou clique no botão para começar."
+          "description": "Quando um site pedir para verificar algo, como sua idade, nacionalidade ou nome, escaneie o código QR ou toque no botão para começar."
         },
         "2": {
           "title": "Revise e aprove",
@@ -905,7 +1035,7 @@
   },
   "permissions": {
     "cameraTitle": "Permissão de Câmera Necessária",
-    "cameraMessage": "Precisamos de acesso à sua câmera para escanear códigos QR e do seu documento. Por favor, ative o acesso à câmera nas configurações do seu dispositivo.",
+    "cameraMessage": "Precisamos de acesso à sua câmera. Por favor, ative o acesso à câmera nas configurações do seu dispositivo.",
     "biometricTitle": "Autenticação Biométrica",
     "biometricNotAvailable": "A autenticação biométrica não está disponível neste dispositivo.",
     "biometricNotEnrolled": "Por favor, configure a autenticação biométrica (como Face ID ou Touch ID) nas configurações do seu dispositivo para proteger os dados do seu documento.",
@@ -919,27 +1049,31 @@
     "understood": "Entendido"
   },
   "errors": {
-    "proofGenerationError": "Erro na Geração de Prova",
+    "proofGenerationError": "Erro na verificação",
     "oldUnsupportedZKRPassport": "Dados de Teste Desatualizados",
     "oldUnsupportedZKRPassportDescription": "Seus dados de teste estão desatualizados e não são mais suportados. Por favor, recarregue os passaportes simulados.",
-    "cscNotFound": "Certificado Não Encontrado",
+    "cscNotFound": "Emissor ainda não suportado",
     "unsupportedPassport": "Documento Não Suportado",
     "cscNotFoundSendReport": "Enviar Relatório",
-    "cscNotFoundDescription": "Nosso registro de certificados atualmente não suporta este documento. Você pode nos ajudar a adicionar suporte enviando um relatório. Nenhum dado sensível será enviado.",
-    "unsupportedPassportDescription": "Infelizmente seu documento usa um algoritmo de assinatura que ainda não suportamos.",
+    "cscNotFoundDescription": "Ainda não conseguimos verificar documentos deste emissor. Você pode nos ajudar a adicionar suporte enviando um relatório. Nenhum dado pessoal é enviado.",
+    "unsupportedPassportDescription": "Este documento usa um método de segurança que ainda não suportamos.",
     "documentNumberRequired": "O número do documento é obrigatório",
     "dateOfBirthRequired": "A data de nascimento é obrigatória",
     "invalidDateFormat": "Formato de data inválido",
     "invalidDate": "Data inválida",
     "dateOfExpiryRequired": "A data de validade é obrigatória",
     "facematch": {
-      "appAttestNotSupported": "A atestação do app não é suportada neste dispositivo"
+      "appAttestNotSupported": "A verificação do rosto não está disponível neste dispositivo"
+    },
+    "download": {
+      "noSpaceTitle": "Armazenamento insuficiente",
+      "noSpace": "Libere espaço no seu celular e tente novamente."
     }
   },
   "errorTitle": "Erro Inesperado",
   "errorMessage": "Ocorreu um erro inesperado. O app precisa ser reiniciado.",
   "restart": "Reiniciar",
   "memoryWarningTitle": "Aviso de Memória Baixa",
-  "memoryWarning": "Seu dispositivo pode não ter memória suficiente para gerar provas. Isso pode fazer o app travar. Deseja continuar mesmo assim?",
+  "memoryWarning": "Seu celular pode não ter memória suficiente para concluir a verificação. O app pode travar. Continuar mesmo assim?",
   "error": "Erro"
 }

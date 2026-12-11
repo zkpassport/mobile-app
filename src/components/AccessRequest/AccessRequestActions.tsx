@@ -6,11 +6,12 @@ import {
   Animated,
   PanResponder,
   LayoutChangeEvent,
+  Text,
 } from "react-native"
 import { PrimaryButton } from "@/components/ui/Buttons"
 import { useTranslation } from "react-i18next"
 import { LinearGradient } from "expo-linear-gradient"
-import { ArrowRight } from "lucide-react-native"
+import { ArrowRight, Lock } from "lucide-react-native"
 import * as Haptics from "expo-haptics"
 
 interface AccessRequestActionsProps {
@@ -217,6 +218,10 @@ export const AccessRequestActions = forwardRef<
 
     return (
       <View style={styles.container}>
+        <View style={styles.privacyLine}>
+          <Lock size={14} color="#9AA4D4" strokeWidth={2.5} />
+          <Text style={styles.privacyText}>{t("idNeverLeavesPhone")}</Text>
+        </View>
         <View style={[isSliderDisabled && styles.sliderDisabled]}>
           <SlideToConfirm
             ref={sliderRef}
@@ -240,6 +245,18 @@ const styles = StyleSheet.create({
     gap: 24,
     paddingVertical: 12,
     paddingHorizontal: 16,
+  },
+  privacyLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    marginBottom: -10,
+  },
+  privacyText: {
+    fontSize: 13,
+    fontWeight: "500",
+    color: "#9AA4D4",
   },
   sliderWrapper: {
     borderRadius: 9999,

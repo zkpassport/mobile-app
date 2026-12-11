@@ -6,6 +6,7 @@ import {
   UnsupportedPassportError,
 } from "@/types/Error"
 import type { CircuitManifest } from "@zkpassport/utils"
+import type { RegistryClient } from "@zkpassport/registry"
 import { UnsupportedPassportEnum } from "@/lib/errorUtils"
 import { PASSPORTS } from "@/assets/mock-data/passport"
 import * as zkpassportUtils from "@zkpassport/utils"
@@ -27,20 +28,18 @@ jest.mock("@zkpassport/utils", () => {
 const mockGetPackagedCircuitFromRegistry = jest.fn()
 const mockGetCertificates = jest.fn()
 
-jest.mock("@zkpassport/registry", () => ({
-  RegistryClient: jest.fn().mockImplementation(() => ({
-    getPackagedCircuit: mockGetPackagedCircuitFromRegistry,
-    getCircuitManifest: jest.fn().mockResolvedValue({
-      version: "0.7.0",
-      root: "0x",
-      circuits: {
-        disclose_bytes: { hash: "h1", size: 1 },
-        disclose_bytes_evm: { hash: "h1e", size: 1 },
-      },
-    }),
-    getCertificates: mockGetCertificates,
-  })),
-}))
+const registryClient = {
+  getPackagedCircuit: mockGetPackagedCircuitFromRegistry,
+  getCircuitManifest: jest.fn().mockResolvedValue({
+    version: "0.7.0",
+    root: "0x",
+    circuits: {
+      disclose_bytes: { hash: "h1", size: 1 },
+      disclose_bytes_evm: { hash: "h1e", size: 1 },
+    },
+  }),
+  getCertificates: mockGetCertificates,
+} as unknown as RegistryClient
 
 const mockIsIDSupported = zkpassportUtils.isIDSupported as jest.Mock
 const mockGetSodSignatureAlgorithmType =
@@ -108,7 +107,12 @@ describe("getCommittedInputs", () => {
       salted_dg1: { value: [0, 0, 0, 0, 0, 10, 20, 30], salt: "0x1", hash: "0x0" },
       disclose_mask: [1, 0, 1],
     }
-    const result = await CircuitMatcher.getCommittedInputs(inputs, "disclose_bytes", manifest)
+    const result = await CircuitMatcher.getCommittedInputs(
+      inputs,
+      "disclose_bytes",
+      manifest,
+      registryClient,
+    )
     expect(result).toEqual({
       disclosedBytes: [10, 0, 30],
       discloseMask: [1, 0, 1],
@@ -117,13 +121,18 @@ describe("getCommittedInputs", () => {
 
   it("returns committed inputs for age compare", async () => {
     const inputs = { current_date: 250101, min_age_required: 18, max_age_required: 120 }
-    const result = await CircuitMatcher.getCommittedInputs(inputs, "compare_age", manifest)
+    const result = await CircuitMatcher.getCommittedInputs(
+      inputs,
+      "compare_age",
+      manifest,
+      registryClient,
+    )
     expect(result).toEqual({ minAge: 18, maxAge: 120 })
   })
 
   it("throws circuit not found error for unsupported circuit names", async () => {
     await expect(
-      CircuitMatcher.getCommittedInputs({}, "unsupported_circuit" as any, manifest),
+      CircuitMatcher.getCommittedInputs({}, "unsupported_circuit" as any, manifest, registryClient),
     ).rejects.toThrow(
       new CircuitError(
         CircuitErrorSubType.CircuitNotFound,
@@ -134,6 +143,26 @@ describe("getCommittedInputs", () => {
         },
       ),
     )
+  })
+})
+
+describe("getPackagedCircuit", () => {
+  it("throws circuit not found error for a name missing from the manifest", async () => {
+    const manifest = { version: "0.7.0", root: "0x", circuits: {} } as unknown as CircuitManifest
+
+    await expect(
+      CircuitMatcher.getPackagedCircuit("sig_check_dsc_old", manifest, registryClient),
+    ).rejects.toThrow(
+      new CircuitError(
+        CircuitErrorSubType.CircuitNotFound,
+        `Circuit not found: sig_check_dsc_old`,
+        {
+          circuit_name: "sig_check_dsc_old",
+          error_details: "Circuit not found in manifest",
+        },
+      ),
+    )
+    expect(mockGetPackagedCircuitFromRegistry).not.toHaveBeenCalled()
   })
 })
 
@@ -172,24 +201,25 @@ describe("getDSCCircuit", () => {
     root: "0x",
     circuits: {} as any,
   }
+  const noCerts = { certificates: [] } as any
 
   it("throws UnsupportedPassportError when ID is not supported", async () => {
     mockIsIDSupported.mockReturnValue(false as any)
 
-    await expect(CircuitMatcher.getDSCCircuit(PASSPORTS.john, manifest)).rejects.toThrow(
-      UnsupportedPassportError,
-    )
-    await expect(CircuitMatcher.getDSCCircuit(PASSPORTS.john, manifest)).rejects.toThrow(
-      UnsupportedPassportEnum.NOT_SUPPORTED,
-    )
+    await expect(
+      CircuitMatcher.getDSCCircuit(PASSPORTS.john, manifest, noCerts, registryClient),
+    ).rejects.toThrow(UnsupportedPassportError)
+    await expect(
+      CircuitMatcher.getDSCCircuit(PASSPORTS.john, manifest, noCerts, registryClient),
+    ).rejects.toThrow(UnsupportedPassportEnum.NOT_SUPPORTED)
   })
 
   it("throws MissingCscaError when CSC cannot be found", async () => {
     mockGetCscaForPassportAsync.mockResolvedValue(null)
 
-    await expect(CircuitMatcher.getDSCCircuit(PASSPORTS.john, manifest)).rejects.toThrow(
-      MissingCscaError,
-    )
+    await expect(
+      CircuitMatcher.getDSCCircuit(PASSPORTS.john, manifest, noCerts, registryClient),
+    ).rejects.toThrow(MissingCscaError)
   })
 
   it("throws UnsupportedPassportError when CSC curve details are missing", async () => {
@@ -199,9 +229,9 @@ describe("getDSCCircuit", () => {
       public_key: { curve: "brainpoolPundefined" },
     } as any)
 
-    await expect(CircuitMatcher.getDSCCircuit(PASSPORTS.john, manifest)).rejects.toThrow(
-      UnsupportedPassportEnum.FAILED_ROOT_CERTIFICATE_CHECK,
-    )
+    await expect(
+      CircuitMatcher.getDSCCircuit(PASSPORTS.john, manifest, noCerts, registryClient),
+    ).rejects.toThrow(UnsupportedPassportEnum.FAILED_ROOT_CERTIFICATE_CHECK)
   })
 })
 
@@ -215,9 +245,9 @@ describe("getIDDataCircuit", () => {
   it("throws UnsupportedPassportError when ID is not supported", async () => {
     mockIsIDSupported.mockReturnValue(false as any)
 
-    await expect(CircuitMatcher.getIDDataCircuit(PASSPORTS.john, manifest)).rejects.toThrow(
-      UnsupportedPassportEnum.NOT_SUPPORTED,
-    )
+    await expect(
+      CircuitMatcher.getIDDataCircuit(PASSPORTS.john, manifest, registryClient),
+    ).rejects.toThrow(UnsupportedPassportEnum.NOT_SUPPORTED)
   })
 
   it("throws UnsupportedPassportError when ECDSA curve information is incomplete", async () => {
@@ -225,17 +255,17 @@ describe("getIDDataCircuit", () => {
     mockGetECDSAInfo.mockReturnValue({ curve: "brainpoolPundefined" } as any)
     mockGetTBSMaxLen.mockReturnValue(512 as any)
 
-    await expect(CircuitMatcher.getIDDataCircuit(PASSPORTS.mary, manifest)).rejects.toThrow(
-      UnsupportedPassportEnum.FAILED_ID_SIG_DETAILS,
-    )
+    await expect(
+      CircuitMatcher.getIDDataCircuit(PASSPORTS.mary, manifest, registryClient),
+    ).rejects.toThrow(UnsupportedPassportEnum.FAILED_ID_SIG_DETAILS)
   })
 
   it("throws UnsupportedPassportError when signature algorithm type is unknown", async () => {
     mockGetSodSignatureAlgorithmType.mockReturnValue("Something")
 
-    await expect(CircuitMatcher.getIDDataCircuit(PASSPORTS.john, manifest)).rejects.toThrow(
-      UnsupportedPassportEnum.NOT_SUPPORTED,
-    )
+    await expect(
+      CircuitMatcher.getIDDataCircuit(PASSPORTS.john, manifest, registryClient),
+    ).rejects.toThrow(UnsupportedPassportEnum.NOT_SUPPORTED)
   })
 })
 
@@ -243,7 +273,7 @@ describe("getIntegrityCheckCircuit", () => {
   const manifest: CircuitManifest = {
     version: "0.7.0",
     root: "0x",
-    circuits: {} as any,
+    circuits: { data_check_integrity_sa_sha256_dg_sha256: { hash: "h", size: 1 } } as any,
   }
 
   const basePassport: any = {
@@ -263,7 +293,7 @@ describe("getIntegrityCheckCircuit", () => {
     }
 
     await expect(
-      CircuitMatcher.getIntegrityCheckCircuit(passport as any, manifest),
+      CircuitMatcher.getIntegrityCheckCircuit(passport as any, manifest, registryClient),
     ).rejects.toThrow(UnsupportedPassportEnum.FAILED_HASH_ALG_DETAILS)
   })
 
@@ -271,7 +301,7 @@ describe("getIntegrityCheckCircuit", () => {
     // this is network error most likely if we've got this far
     mockGetPackagedCircuitFromRegistry.mockResolvedValueOnce(undefined as any)
     await expect(
-      CircuitMatcher.getIntegrityCheckCircuit(basePassport as any, manifest),
+      CircuitMatcher.getIntegrityCheckCircuit(basePassport as any, manifest, registryClient),
     ).rejects.toThrow("Failed to fetch packaged circuit")
   })
 })

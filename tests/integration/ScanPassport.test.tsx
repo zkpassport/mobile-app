@@ -1,12 +1,14 @@
+import { resetFeaturesForTests } from "@/lib/features"
 import React from "react"
 import { render, fireEvent, waitFor } from "@testing-library/react-native"
 import ScanPassportView from "@/components/ScanPassportView"
 import { PASSPORTS, ID_CARDS } from "../fixtures/passports"
-import { DocumentType } from "@/types/DocumentInfo"
+import { DocumentType, IdSupport as mockIdSupport } from "@/types/DocumentInfo"
 import { t } from "i18next"
 
 // Create shared mock functions that can be referenced in tests
 const mockSavePassport = jest.fn()
+const mockStartBaseProofs = jest.fn()
 const mockUpdateSettings = jest.fn()
 const mockReportError = jest.fn()
 const mockGetMasterKey = jest.fn().mockResolvedValue("1234567890")
@@ -26,6 +28,34 @@ const mockExtractMrzData = jest.fn()
 const mockValidateInputs = jest.fn()
 const mockGetDocumentType = jest.fn()
 const mockGetMrzs = jest.fn()
+const mockDeletePassport = jest.fn()
+let mockPassports: Record<string, { mrz: string }> = {}
+const unknownDecision = {
+  outcome: "unknown",
+  paths: [],
+  refusedByPolicy: [],
+  chip: "unknown",
+  chipVerifiable: false,
+  documents: [],
+}
+const mockDecideForDocument = jest.fn()
+
+// A camera read of a passport: a real TD3 MRZ with correct check digits
+const CAMERA_MRZ =
+  "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<\n" + "L898902C36UTO7408122F1204159ZE184226B<<<<<10"
+let mockCameraRead = {
+  surname: "ERIKSSON",
+  givenNames: "ANNA MARIA",
+  documentNumber: "L898902C3",
+  nationalityCode: "UTO",
+  issuingStateCode: "UTO",
+  dateOfBirth: "12.08.1974",
+  dateOfExpiry: "15.04.2012",
+  sex: "F",
+  mrz: CAMERA_MRZ,
+  portrait: "cG9ydHJhaXQ=",
+  chip: false,
+}
 
 // Create a dynamic settings object that can be modified for individual tests
 let mockSettings = {
@@ -45,10 +75,13 @@ let mockSettings = {
 jest.mock("@/context/SettingsContext", () => ({
   useSettings: () => ({
     savePassport: mockSavePassport,
+    startBaseProofsInBackground: mockStartBaseProofs,
     settings: mockSettings,
     updateSettings: mockUpdateSettings,
     getMrzs: mockGetMrzs,
     getMasterKey: mockGetMasterKey,
+    passports: mockPassports,
+    deletePassport: mockDeletePassport,
   }),
 }))
 
@@ -56,6 +89,58 @@ jest.mock("@/context/ErrorContext", () => ({
   useError: () => ({
     reportError: mockReportError,
   }),
+}))
+
+let mockHeldRequest: any = null
+jest.mock("@/context/WebSocketContext", () => ({
+  useWebSocket: () => ({ failRequest: jest.fn().mockResolvedValue(undefined) }),
+}))
+
+jest.mock("@/context/QRScannerContext", () => ({
+  useQRScanner: () => ({ heldRequest: mockHeldRequest }),
+}))
+
+// Like the real factory, it throws for arbitrum, which has no registry.
+jest.mock("@zkpassport/registry", () => ({
+  createRegistryClient: jest.fn((chain: string) => {
+    if (chain === "arbitrum") {
+      throw new Error("Unsupported chain: arbitrum")
+    }
+    return { chain }
+  }),
+}))
+
+const mockIsAttestSupported = jest.fn()
+jest.mock("../../modules/app-attest-module", () => ({
+  __esModule: true,
+  default: { isSupported: () => mockIsAttestSupported() },
+}))
+
+const mockModelsOnDisk = jest.fn()
+jest.mock("@/services/facematch/models", () => ({
+  prefetchFaceMatchModels: jest.fn(),
+  faceMatchModelsOnDisk: () => mockModelsOnDisk(),
+}))
+
+jest.mock("@/components/ScanPassport/FaceMatchStep", () => ({
+  FaceMatchStep: ({ onDone }: any) => {
+    const React = require("react")
+    const { TouchableOpacity, Text, View } = require("react-native")
+    return React.createElement(
+      View,
+      null,
+      React.createElement(
+        TouchableOpacity,
+        { onPress: () => onDone("attested") },
+        React.createElement(Text, null, "Face step"),
+      ),
+      React.createElement(
+        TouchableOpacity,
+        { onPress: () => onDone("cancelled") },
+        React.createElement(Text, null, "Leave face step"),
+      ),
+    )
+  },
 }))
 
 // Mock state for the usePassportScanning hook
@@ -119,10 +204,7 @@ jest.mock("@/hooks/usePassportScanning", () => ({
         return { success: false, cancelled: true }
       }
       if (result && typeof result === "object") {
-        if (options.onNfcSuccess) {
-          await options.onNfcSuccess(result)
-        }
-        return { success: true }
+        return { success: true, passport: result, idSupport: mockIdSupport.SUPPORTED }
       }
       return { success: false }
     })
@@ -241,7 +323,7 @@ jest.mock("@/components/NFCModalView", () => ({
 // Mock EventPage
 jest.mock("@/components/Info/EventPage", () => ({
   __esModule: true,
-  default: ({ onContinue, stepType }: any) => {
+  default: ({ onContinue, onSecondary, secondaryTextOverride, stepType }: any) => {
     const React = require("react")
     const { View, Text, TouchableOpacity } = require("react-native")
     const titles: Record<string, string> = {
@@ -257,16 +339,26 @@ jest.mock("@/components/Info/EventPage", () => ({
         { onPress: onContinue, accessibilityLabel: "continue-button" },
         React.createElement(Text, null, "Continue"),
       ),
+      secondaryTextOverride
+        ? React.createElement(
+            TouchableOpacity,
+            { onPress: onSecondary },
+            React.createElement(Text, null, secondaryTextOverride),
+          )
+        : null,
     )
   },
   EventPageType: {
     MRZ: "mrz",
     NFC: "nfc",
+    NFC_SUPPORT_UNKNOWN: "nfc-support-unknown",
     NFC_FAILED: "nfc-failed",
     NOT_SUPPORTED: "not-supported",
     EXPIRED_ID: "expired-id",
     SOMETHING_WRONG: "something-wrong",
     VERIFIED: "verified",
+    CHIP_FOUND: "chip-found",
+    FACE_MATCH_INTRO: "face-match-intro",
   },
 }))
 
@@ -281,6 +373,57 @@ jest.mock("@/services/NfcScanService", () => {
   return {
     __esModule: true,
     default: NfcScanService,
+  }
+})
+
+// The real camera screen, with a way to finish it as if the scanner had read a document
+jest.mock("@/components/ScanPassport/RegularPassportScan", () => {
+  const React = require("react")
+  const { TouchableOpacity, Text } = require("react-native")
+  const { RegularPassportScan } = jest.requireActual(
+    "@/components/ScanPassport/RegularPassportScan",
+  )
+  return {
+    RegularPassportScan: (props: any) =>
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(RegularPassportScan, props),
+        React.createElement(
+          TouchableOpacity,
+          { onPress: () => props.onDone(mockCameraRead) },
+          React.createElement(Text, null, "camera-read-done"),
+        ),
+      ),
+  }
+})
+
+// The coverage table knows no country here, so a passport goes through the chip question
+jest.mock("@/lib/documentCoverage", () => {
+  const unknown = unknownDecision
+  const { DocumentType } = jest.requireActual("@/types/DocumentInfo")
+  const { t } = jest.requireActual("i18next")
+  return {
+    ...jest.requireActual("@/lib/documentCoverage"),
+    countryOptions: () => [{ code: "IND", name: "India" }],
+    decideForDocument: (...args: any[]) => mockDecideForDocument(...args),
+    documentOptions: () => [
+      {
+        idType: DocumentType.PASSPORT,
+        name: t("scanning.chooseIDType.passport.title"),
+        decision: unknown,
+      },
+      {
+        idType: DocumentType.ID_CARD,
+        name: t("scanning.chooseIDType.idCard.title"),
+        decision: unknown,
+      },
+      {
+        idType: DocumentType.RESIDENCE_PERMIT,
+        name: t("scanning.chooseIDType.residencePermit.title"),
+        decision: unknown,
+      },
+    ],
   }
 })
 
@@ -315,6 +458,9 @@ jest.mock("@/services/MrzScanService", () => {
 
 jest.mock("@/lib", () => ({
   getCountryName: jest.fn().mockReturnValue("ZKR"),
+  getPassportUniqueId: (passport: { id?: string }) => passport.id ?? "passport",
+  getVersion: () => "1.0.0",
+  cameraReadStorageId: (mrz: string) => `camera-read:${mrz}`,
   waitForBiometricMessage: (...args: any[]) => mockWaitForBiometricMessage(...args),
 }))
 
@@ -335,6 +481,8 @@ describe("ScanPassportView Integration", () => {
   }
 
   beforeEach(() => {
+    // Camera reads on, as the feature flags serve them
+    resetFeaturesForTests({ verificationMethods: [1, 2], tier2Domains: [] })
     jest.clearAllMocks()
 
     // Reset hook state
@@ -363,6 +511,12 @@ describe("ScanPassportView Integration", () => {
     }
 
     // Setup default mock implementations
+    mockHeldRequest = null
+    mockPassports = {}
+    mockCameraRead = { ...mockCameraRead, chip: false }
+    mockDecideForDocument.mockReturnValue(unknownDecision)
+    mockIsAttestSupported.mockResolvedValue(false)
+    mockStartBaseProofs.mockClear()
     mockSavePassport.mockResolvedValue(undefined)
     mockUpdateSettings.mockResolvedValue(undefined)
     mockReportError.mockResolvedValue(undefined)
@@ -438,10 +592,69 @@ describe("ScanPassportView Integration", () => {
       mockIsExpired.mockReturnValue(false)
     })
 
+    const readChip = async () => {
+      const view = render(<ScanPassportView {...defaultProps} />)
+      fireEvent.press(view.getByText("India"))
+      fireEvent.press(view.getByText(t("scanning.chooseIDType.passport.description")))
+      fireEvent.press(view.getByText(t("modals.checkPassport.yesIHaveIt")))
+      fireEvent.press(view.getByText(t("scanning.getReadyToScan.startScan")))
+      await waitFor(() => expect(view.getByText(t("confirmDetails"))).toBeDefined())
+      fireEvent.press(view.getByText(t("confirmDetails")))
+      return view
+    }
+
+    it("upgrades a camera read of the same document when its chip is read", async () => {
+      mockPassports = { cameraId: { mrz: PASSPORTS.john.mrz } }
+      const chipPassport = { mrz: PASSPORTS.john.mrz, sod: {} }
+      mockNfcScan.mockResolvedValue(chipPassport)
+
+      const { getByText } = await readChip()
+      await waitFor(() => expect(getByText(t("scanning.prepareID.title"))).toBeDefined())
+      fireEvent.press(getByText(t("scanning.prepareID.startScan")))
+      await waitFor(() => expect(getByText("Chip scan successful")).toBeDefined())
+      fireEvent.press(getByText("Continue"))
+
+      await waitFor(() => expect(mockDeletePassport).toHaveBeenCalledWith("cameraId"))
+      expect(mockSavePassport).toHaveBeenCalledWith(
+        chipPassport,
+        mockIdSupport.SUPPORTED,
+        "1234567890",
+      )
+    }, 10000)
+
+    it("keeps a camera read of the same document when its chip read can't be proven", async () => {
+      mockPassports = { cameraId: { mrz: PASSPORTS.john.mrz } }
+      mockScanNfc.mockResolvedValueOnce({
+        success: true,
+        passport: { mrz: PASSPORTS.john.mrz, sod: {} },
+        idSupport: mockIdSupport.UNKNOWN,
+      })
+
+      const { getByText } = render(<ScanPassportView {...defaultProps} initialStep="PREPARE_ID" />)
+      fireEvent.press(getByText(t("scanning.prepareID.startScan")))
+      await waitFor(() => expect(getByText("nfc-support-unknown")).toBeDefined())
+      fireEvent.press(getByText("Continue"))
+
+      await waitFor(() => expect(mockOnFinish).toHaveBeenCalled())
+      expect(mockSavePassport).not.toHaveBeenCalled()
+      expect(mockDeletePassport).not.toHaveBeenCalled()
+    })
+
+    it("refuses a chip read of a document already added with its chip", async () => {
+      mockPassports = { chipId: { mrz: PASSPORTS.john.mrz, sod: {} } }
+
+      const { getByText, queryByText } = await readChip()
+
+      await waitFor(() => expect(getByText(t("scanning.modals.duplicate.title"))).toBeDefined())
+      expect(queryByText(t("scanning.prepareID.title"))).toBeNull()
+    }, 10000)
+
     it("should complete full passport scanning flow from Step1 to finish", async () => {
       const { getByText, getByPlaceholderText } = render(<ScanPassportView {...defaultProps} />)
 
-      // Step 1: Should start on Step1
+      // Step 1: Should start on the country step
+      expect(getByText(t("scanning.chooseCountry.title"))).toBeDefined()
+      fireEvent.press(getByText("India"))
       expect(getByText(t("scanning.chooseIDType.title"))).toBeDefined()
       // expect(getByText("scanning.continue")).toBeDefined()
 
@@ -509,15 +722,65 @@ describe("ScanPassportView Integration", () => {
 
       // Should save passport and call onFinish
       await waitFor(() => {
-        expect(mockSavePassport).toHaveBeenCalledWith({ passportData: "test" }, false, "1234567890")
+        expect(mockSavePassport).toHaveBeenCalledWith(
+          { passportData: "test" },
+          mockIdSupport.SUPPORTED,
+          "1234567890",
+        )
         expect(mockOnFinish).toHaveBeenCalled()
       })
     }, 10000)
 
+    it("ignores a second scan tap while a scan is running", async () => {
+      let finishScan: (value: any) => void = () => {}
+      mockNfcScan.mockReturnValueOnce(new Promise((resolve) => (finishScan = resolve)))
+
+      const { getByText } = render(<ScanPassportView {...defaultProps} initialStep="PREPARE_ID" />)
+
+      const startScan = getByText(t("scanning.prepareID.startScan"))
+      fireEvent.press(startScan)
+      fireEvent.press(startScan)
+
+      await waitFor(() => {
+        expect(mockScanNfc).toHaveBeenCalledTimes(1)
+      })
+
+      finishScan({ passportData: "test" })
+      await waitFor(() => {
+        expect(getByText("Chip scan successful")).toBeDefined()
+      })
+    })
+
+    it("shows the support-unknown page and saves that status when the check could not run", async () => {
+      mockScanNfc.mockResolvedValueOnce({
+        success: true,
+        passport: { passportData: "test" },
+        idSupport: mockIdSupport.UNKNOWN,
+      })
+
+      const { getByText } = render(<ScanPassportView {...defaultProps} initialStep="PREPARE_ID" />)
+      fireEvent.press(getByText(t("scanning.prepareID.startScan")))
+
+      await waitFor(() => {
+        expect(getByText("nfc-support-unknown")).toBeDefined()
+      })
+      fireEvent.press(getByText("Continue"))
+
+      await waitFor(() => {
+        expect(mockSavePassport).toHaveBeenCalledWith(
+          { passportData: "test" },
+          mockIdSupport.UNKNOWN,
+          "1234567890",
+        )
+      })
+    })
+
     it("renders ID card flow to finish", async () => {
       const { getByText, getByPlaceholderText } = render(<ScanPassportView {...defaultProps} />)
 
-      // Step 1: Should start on Step1
+      // Step 1: Should start on the country step
+      expect(getByText(t("scanning.chooseCountry.title"))).toBeDefined()
+      fireEvent.press(getByText("India"))
       expect(getByText(t("scanning.chooseIDType.title"))).toBeDefined()
 
       // Click continue to scan MRZ
@@ -585,7 +848,11 @@ describe("ScanPassportView Integration", () => {
 
       // Should save passport and call onFinish
       await waitFor(() => {
-        expect(mockSavePassport).toHaveBeenCalledWith({ passportData: "test" }, false, "1234567890")
+        expect(mockSavePassport).toHaveBeenCalledWith(
+          { passportData: "test" },
+          mockIdSupport.SUPPORTED,
+          "1234567890",
+        )
         expect(mockOnFinish).toHaveBeenCalled()
       })
     })
@@ -617,7 +884,9 @@ describe("ScanPassportView Integration", () => {
 
       const { getByText, getByPlaceholderText } = render(<ScanPassportView {...defaultProps} />)
 
-      // Step 1: Should start on Step1
+      // Step 1: Should start on the country step
+      expect(getByText(t("scanning.chooseCountry.title"))).toBeDefined()
+      fireEvent.press(getByText("India"))
       expect(getByText(t("scanning.chooseIDType.title"))).toBeDefined()
 
       // Click continue to scan MRZ
@@ -685,11 +954,250 @@ describe("ScanPassportView Integration", () => {
     })
   })
 
+  describe("Camera fallback", () => {
+    it("offers to read the photo page when the chip scan finally fails", async () => {
+      mockScanNfc.mockResolvedValueOnce({
+        success: false,
+        canRetry: false,
+        error: new Error("chip"),
+      })
+
+      const { getByText, queryByText } = render(
+        <ScanPassportView {...defaultProps} initialStep="PREPARE_ID" />,
+      )
+      fireEvent.press(getByText(t("scanning.prepareID.startScan")))
+
+      await waitFor(() => {
+        expect(getByText("nfc-failed")).toBeDefined()
+      })
+      expect(getByText(t("scanning.readPhotoPageInstead"))).toBeDefined()
+
+      fireEvent.press(getByText(t("scanning.readPhotoPageInstead")))
+      await waitFor(() => {
+        expect(getByText(t("scanning.regularPassport.preparing"))).toBeDefined()
+      })
+      expect(queryByText("nfc-failed")).toBeNull()
+    })
+
+    it("offers no photo page read when the waiting request only accepts a chip", async () => {
+      mockHeldRequest = {
+        params: { query: {}, domain: "demo.zkpassport.id", allowedVerificationMethods: [1] },
+        source: "qr",
+      }
+      mockScanNfc.mockResolvedValueOnce({
+        success: false,
+        canRetry: false,
+        error: new Error("chip"),
+      })
+
+      const { getByText, queryByText } = render(
+        <ScanPassportView {...defaultProps} initialStep="PREPARE_ID" />,
+      )
+      fireEvent.press(getByText(t("scanning.prepareID.startScan")))
+
+      await waitFor(() => {
+        expect(getByText("nfc-failed")).toBeDefined()
+      })
+      expect(queryByText(t("scanning.readPhotoPageInstead"))).toBeNull()
+    })
+  })
+
+  describe("A camera read of a document with a chip", () => {
+    const verifiableChip = {
+      ...unknownDecision,
+      outcome: "proceed",
+      paths: [
+        { method: "nfc", scheme: 100, verifiable: true },
+        { method: "camera", scheme: 200, verifiable: true },
+      ],
+      chip: "all",
+      chipVerifiable: true,
+    }
+
+    const readByCamera = async () => {
+      const view = render(
+        <ScanPassportView {...defaultProps} initialStep="SCAN_REGULAR_PASSPORT" />,
+      )
+      fireEvent.press(view.getByText("camera-read-done"))
+      return view
+    }
+
+    it("reads the chip instead when we can verify it", async () => {
+      mockCameraRead = { ...mockCameraRead, chip: true }
+      mockDecideForDocument.mockReturnValue(verifiableChip)
+
+      const { getByText } = await readByCamera()
+
+      await waitFor(() => expect(getByText("chip-found")).toBeDefined())
+      expect(mockDecideForDocument).toHaveBeenCalledWith(
+        { country: "UTO", documentType: "passport", hasChip: true },
+        null,
+      )
+      expect(mockSetMrz).toHaveBeenCalledWith(CAMERA_MRZ.replace("\n", ""))
+      fireEvent.press(getByText("Continue"))
+      expect(getByText(t("scanning.prepareID.startScan"))).toBeDefined()
+    })
+
+    it("keeps the camera read when the user says the ID has no chip", async () => {
+      mockCameraRead = { ...mockCameraRead, chip: true }
+      mockDecideForDocument.mockReturnValue(verifiableChip)
+
+      const { getByText } = await readByCamera()
+      await waitFor(() => expect(getByText("chip-found")).toBeDefined())
+      fireEvent.press(getByText(t("scanning.noChip")))
+      await waitFor(() => expect(getByText("Face step")).toBeDefined())
+      fireEvent.press(getByText("Face step"))
+
+      await waitFor(() => expect(mockSavePassport).toHaveBeenCalledTimes(1))
+    })
+
+    it("falls back to the camera read when the chip then fails", async () => {
+      mockCameraRead = { ...mockCameraRead, chip: true }
+      mockDecideForDocument.mockReturnValue(verifiableChip)
+      mockScanNfc.mockResolvedValueOnce({ success: false, canRetry: false, error: new Error("x") })
+
+      const { getByText } = await readByCamera()
+      await waitFor(() => expect(getByText("chip-found")).toBeDefined())
+      fireEvent.press(getByText("Continue"))
+      fireEvent.press(getByText(t("scanning.prepareID.startScan")))
+      await waitFor(() => expect(getByText("nfc-failed")).toBeDefined())
+
+      fireEvent.press(getByText(t("scanning.useCameraRead")))
+      await waitFor(() => expect(getByText("Face step")).toBeDefined())
+    })
+
+    it("forgets the camera read once the user picks a document again", async () => {
+      mockCameraRead = { ...mockCameraRead, chip: true }
+      mockDecideForDocument.mockReturnValue(verifiableChip)
+      mockScanNfc.mockResolvedValueOnce({ success: false, canRetry: false, error: new Error("x") })
+
+      const { getByText, queryByText } = await readByCamera()
+      await waitFor(() => expect(getByText("chip-found")).toBeDefined())
+      fireEvent.press(getByText("Continue"))
+      fireEvent.press(getByText(t("scanning.prepareID.startScan")))
+      await waitFor(() => expect(getByText("nfc-failed")).toBeDefined())
+      expect(getByText(t("scanning.useCameraRead"))).toBeDefined()
+
+      // Back to the chooser, then another document whose chip fails too
+      fireEvent.press(getByText("Continue"))
+      await waitFor(() => expect(queryByText("nfc-failed")).toBeNull())
+      mockMrzScan.mockResolvedValue(PASSPORTS.john.mrz)
+      mockExtractMrzData.mockReturnValue({
+        documentNumber: PASSPORTS.john.passportNumber,
+        dateOfBirth: PASSPORTS.john.dateOfBirth,
+        dateOfExpiry: PASSPORTS.john.passportExpiry,
+      })
+      mockScanNfc.mockResolvedValueOnce({ success: false, canRetry: false, error: new Error("y") })
+      fireEvent.press(getByText("India"))
+      fireEvent.press(getByText(t("scanning.chooseIDType.passport.description")))
+      fireEvent.press(getByText(t("scanning.getReadyToScan.startScan")))
+      await waitFor(() => expect(getByText(t("confirmDetails"))).toBeDefined())
+      fireEvent.press(getByText(t("confirmDetails")))
+      await waitFor(() => expect(getByText(t("scanning.prepareID.title"))).toBeDefined())
+      fireEvent.press(getByText(t("scanning.prepareID.startScan")))
+
+      await waitFor(() => expect(getByText("nfc-failed")).toBeDefined())
+      expect(queryByText(t("scanning.useCameraRead"))).toBeNull()
+    })
+
+    it("keeps the camera read when the chip can't be verified", async () => {
+      mockCameraRead = { ...mockCameraRead, chip: true }
+
+      const { getByText } = await readByCamera()
+
+      await waitFor(() => expect(getByText("Face step")).toBeDefined())
+    })
+
+    it("suggests the chip when the template has none but every series of the country does", async () => {
+      mockDecideForDocument.mockReturnValue(verifiableChip)
+
+      const { getByText } = await readByCamera()
+
+      await waitFor(() => expect(getByText("chip-found")).toBeDefined())
+    })
+
+    it("keeps the camera read when neither the template nor the country says it has a chip", async () => {
+      mockDecideForDocument.mockReturnValue({ ...verifiableChip, chip: "mixed" })
+
+      const { getByText } = await readByCamera()
+
+      await waitFor(() => expect(getByText("Face step")).toBeDefined())
+    })
+
+    it("refuses a camera read of a document already added with its chip", async () => {
+      mockPassports = { chipId: { mrz: CAMERA_MRZ, sod: {} } }
+
+      const { getByText, queryByText } = await readByCamera()
+
+      await waitFor(() =>
+        expect(getByText(t("scanning.modals.duplicateWithChip.title"))).toBeDefined(),
+      )
+      expect(queryByText("Face step")).toBeNull()
+    })
+
+    it("refuses a second camera read of the same document", async () => {
+      mockPassports = { cameraId: { mrz: CAMERA_MRZ } }
+
+      const { getByText } = await readByCamera()
+
+      await waitFor(() => expect(getByText(t("scanning.modals.duplicate.title"))).toBeDefined())
+    })
+
+    it("saves a camera read only once its face scan is attested", async () => {
+      const { getByText } = await readByCamera()
+
+      await waitFor(() => expect(getByText("Face step")).toBeDefined())
+      expect(mockSavePassport).not.toHaveBeenCalled()
+      fireEvent.press(getByText("Face step"))
+
+      await waitFor(() => expect(mockOnFinish).toHaveBeenCalled())
+      expect(mockSavePassport).toHaveBeenCalledTimes(1)
+    })
+
+    it("drops a camera read when the user leaves its face scan", async () => {
+      const { getByText } = await readByCamera()
+
+      await waitFor(() => expect(getByText("Leave face step")).toBeDefined())
+      fireEvent.press(getByText("Leave face step"))
+
+      expect(mockOnCancel).toHaveBeenCalled()
+      expect(mockSavePassport).not.toHaveBeenCalled()
+    })
+
+    it("replaces a chip ID that can't be proven with a camera read of the same document", async () => {
+      mockCameraRead = { ...mockCameraRead, chip: true }
+      mockDecideForDocument.mockReturnValue(verifiableChip)
+      mockPassports = { chipId: { mrz: CAMERA_MRZ } }
+      mockIsDuplicateMrz.mockResolvedValue(true)
+      mockExtractMrzData.mockReturnValue({
+        documentNumber: "L898902C3",
+        dateOfBirth: "740812",
+        dateOfExpiry: "120415",
+      })
+
+      const { getByText } = render(
+        <ScanPassportView
+          {...defaultProps}
+          initialStep="SCAN_REGULAR_PASSPORT"
+          replaceId="chipId"
+        />,
+      )
+      fireEvent.press(getByText("camera-read-done"))
+      await waitFor(() => expect(getByText("Face step")).toBeDefined())
+      expect(mockDeletePassport).not.toHaveBeenCalled()
+      fireEvent.press(getByText("Face step"))
+
+      await waitFor(() => expect(mockDeletePassport).toHaveBeenCalledWith("chipId"))
+      expect(mockSavePassport).toHaveBeenCalled()
+    })
+  })
+
   describe("Document type switching", () => {
     it("should switch between passport and ID card and residence permit", async () => {
       const { getByText } = render(<ScanPassportView {...defaultProps} />)
 
       // Should default to passport
+      fireEvent.press(getByText("India"))
       expect(getByText(t("scanning.chooseIDType.title"))).toBeDefined()
 
       // fire event on passport card
@@ -718,7 +1226,9 @@ describe("ScanPassportView Integration", () => {
 
       fireEvent.press(getByText(t("modals.checkPassport.noIDontHaveIt")))
 
-      // expect to be on Choose ID type
+      // A card without a chip is read with the camera on iOS; back leads to the ID types
+      expect(getByText(t("scanning.regularPassport.preparing"))).toBeDefined()
+      fireEvent.press(getByText(t("scanning.regularPassport.back")))
       expect(getByText(t("scanning.chooseIDType.title"))).toBeDefined()
 
       // click on residence permit card
@@ -747,6 +1257,7 @@ describe("ScanPassportView Integration", () => {
         <ScanPassportView {...defaultProps} />,
       )
 
+      fireEvent.press(getByText("India"))
       expect(getByText(t("scanning.chooseIDType.title"))).toBeDefined()
 
       // fire event on passport card
@@ -801,7 +1312,9 @@ describe("ScanPassportView Integration", () => {
 
       const { getByText } = render(<ScanPassportView {...defaultProps} />)
 
-      // Step 1: Should start on Step1
+      // Step 1: Should start on the country step
+      expect(getByText(t("scanning.chooseCountry.title"))).toBeDefined()
+      fireEvent.press(getByText("India"))
       expect(getByText(t("scanning.chooseIDType.title"))).toBeDefined()
 
       // Click continue to scan MRZ
@@ -825,6 +1338,94 @@ describe("ScanPassportView Integration", () => {
       await waitFor(() => {
         expect(getByText(t("scanning.getReadyToScan.startScan"))).toBeDefined()
       })
+    })
+  })
+
+  describe("Face step", () => {
+    // A chip passport carries its SOD; without one the view treats it as read by camera
+    const chipPassport = { passportData: "test", sod: {} }
+    const scanChip = async () => {
+      mockScanNfc.mockResolvedValueOnce({
+        success: true,
+        passport: chipPassport,
+        idSupport: mockIdSupport.SUPPORTED,
+      })
+      const screen = render(<ScanPassportView {...defaultProps} initialStep="PREPARE_ID" />)
+      fireEvent.press(screen.getByText(t("scanning.prepareID.startScan")))
+      await waitFor(() => expect(screen.getByText("Continue")).toBeDefined())
+      fireEvent.press(screen.getByText("Continue"))
+      return screen
+    }
+
+    beforeEach(() => {
+      mockIsAttestSupported.mockResolvedValue(true)
+      mockModelsOnDisk.mockResolvedValue({
+        detector: "detector.ort",
+        recognition: "recognition.ort",
+      })
+    })
+
+    it("offers the face step and starts the base proofs only once it is done", async () => {
+      const { getByText } = await scanChip()
+
+      await waitFor(() => expect(getByText("Face step")).toBeDefined())
+      expect(mockSavePassport).toHaveBeenCalledWith(
+        chipPassport,
+        mockIdSupport.SUPPORTED,
+        "1234567890",
+      )
+      expect(mockStartBaseProofs).not.toHaveBeenCalled()
+      expect(mockOnFinish).not.toHaveBeenCalled()
+
+      fireEvent.press(getByText("Face step"))
+      await waitFor(() => expect(mockOnFinish).toHaveBeenCalled())
+      expect(mockStartBaseProofs).toHaveBeenCalledWith(chipPassport, { chain: "ethereum" })
+    })
+
+    it("skips the face step while the face models are still downloading", async () => {
+      mockModelsOnDisk.mockResolvedValue(null)
+
+      const { queryByText } = await scanChip()
+
+      await waitFor(() => expect(mockOnFinish).toHaveBeenCalled())
+      expect(queryByText("Face step")).toBeNull()
+    })
+
+    it("proves against the registry the waiting request asks for", async () => {
+      mockHeldRequest = {
+        params: { query: { facematch: { mode: "strict" } }, devMode: true },
+        source: "qr",
+      }
+
+      const { getByText } = await scanChip()
+
+      await waitFor(() => expect(getByText("Face step")).toBeDefined())
+      fireEvent.press(getByText("Face step"))
+
+      await waitFor(() => expect(mockOnFinish).toHaveBeenCalled())
+      expect(mockStartBaseProofs).toHaveBeenCalledWith(chipPassport, { chain: "ethereum_sepolia" })
+    })
+
+    it("skips the face step and starts the proofs when the request does not want one", async () => {
+      mockHeldRequest = { params: { query: { age: { gte: 18 } } }, source: "qr" }
+
+      const { queryByText } = await scanChip()
+
+      await waitFor(() => expect(mockOnFinish).toHaveBeenCalled())
+      expect(queryByText("Face step")).toBeNull()
+      expect(mockStartBaseProofs).toHaveBeenCalledWith(chipPassport, { chain: "ethereum" })
+    })
+
+    it("finishes without starting the proofs when the request's chain has no registry", async () => {
+      mockHeldRequest = {
+        params: { query: { age: { gte: 18 }, bind: { chain: "arbitrum" } } },
+        source: "qr",
+      }
+
+      await scanChip()
+
+      await waitFor(() => expect(mockOnFinish).toHaveBeenCalled())
+      expect(mockStartBaseProofs).not.toHaveBeenCalled()
     })
   })
 

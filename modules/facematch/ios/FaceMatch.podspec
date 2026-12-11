@@ -6,7 +6,7 @@ Pod::Spec.new do |s|
   s.author           = 'ZKPassport'
   s.homepage         = 'https://zkpassport.id'
   s.platforms        = {
-    :ios => '15.1'
+    :ios => '16.4'
   }
   s.source           = { git: '' }
   s.static_framework = true
@@ -19,9 +19,6 @@ Pod::Spec.new do |s|
 
   # Frameworks used by FaceMatch
   s.frameworks = 'CoreML', 'Metal', 'Accelerate', 'Foundation'
-
-  # Include ONNX model files into the module bundle so they can be loaded at runtime
-  s.resources = "models/*.{ort}"
 
   # Swift/Objective-C compatibility
   s.pod_target_xcconfig = {

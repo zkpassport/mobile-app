@@ -11,9 +11,9 @@ import {
   checkRAMAndWarnUser,
   getPassportUniqueId,
   deriveSecretFromMasterKey,
+  setCameraReadIdKey,
 } from "@/lib"
-import { v4 as uuidv4 } from "uuid"
-import * as FileSystem from "expo-file-system"
+import * as FileSystem from "expo-file-system/legacy"
 import { getCscaForPassportAsync } from "@zkpassport/utils"
 import { isIDSupported } from "@zkpassport/utils"
 import { checkDuplicateProofs, checkManifestVersion } from "@/lib/circuit-matcher"
@@ -21,17 +21,18 @@ import { decrypt, decryptBuffer, encrypt, sha256Truncate } from "@/lib/encryptio
 import { useTranslation } from "react-i18next"
 import { sha256 } from "@noble/hashes/sha2.js"
 import { bytesToHex } from "@noble/hashes/utils.js"
-import { PASSPORTS } from "@/assets/mock-data/passport"
-import { RegistryClient } from "@zkpassport/registry"
-import { shouldAutoReportError, UnsupportedPassportEnum } from "@/lib/errorUtils"
+import { isMockPassport, PASSPORTS } from "@/assets/mock-data/passport"
+import { type RegistryClient } from "@zkpassport/registry"
+import { shouldAutoReportError, toErrorLog, UnsupportedPassportEnum } from "@/lib/errorUtils"
 import {
   ZKPassportError,
   ErrorType,
   MissingCscaError,
   UnsupportedPassportError,
   CertificateModalState,
-  ErrorLog,
 } from "@/types/Error"
+import { DocumentType, IdSupport } from "@/types/DocumentInfo"
+import { router } from "expo-router"
 import { createBaseSubproofError, createUnsupportedPassportError } from "@/lib/errorUtils"
 import {
   convertToPassportViewModel,
@@ -41,12 +42,23 @@ import {
   getValueFromSecureStorage,
 } from "@/lib/settingsUtils"
 import { useError } from "@/context/ErrorContext"
+import { getOrCreateDeviceUuid } from "@/lib/deviceUuid"
+import { getFirstExitAfter, isAppFault } from "@/lib/appExit"
 // import { UnsupportedPassportModal } from "@/components/Modals"
 import { validatePassportData } from "@/lib/utils/sodUtils"
+import { hasSingleBaseProof, isChiplessPassport } from "@/lib/chiplessPassport"
+import { isAadhaarPassport } from "@/lib/aadhaar"
+import { createAppRegistryClient, setLocalCircuitsUrl } from "@/lib/registry"
 import { useStorage } from "./StorageContext"
-import { BaseProofService } from "@/services/ProofService"
+import {
+  AadhaarBaseProofService,
+  BaseProofService,
+  Tier2BaseProofService,
+} from "@/services/ProofService"
+import { removeStoredFaceMatchAttestations } from "@/services/facematch/facematch"
 import { reportEvent } from "@/services/EventReportingService"
 import { baseSubproofNameToStep } from "@/lib/proofSteps"
+import { staleProofRunReset } from "@/lib/proofRunState"
 import { HistoryItem } from "@/types"
 import { MASTER_KEY_DERIVATION_IDS } from "@/lib/constants"
 import { AlertModal } from "@/components/Modals"
@@ -80,6 +92,8 @@ export type MySettings = {
   hideIDDetails: boolean
   hasSeenBiometricCheck: boolean
   hasAddedIdBefore: boolean
+  /** Developer option: serve circuits from a computer on the same network instead of the CDN */
+  localCircuitsUrl?: string
   currentProofGenerationProgress?: ProofGenerationEvent
   history: HistoryItem[]
   requireAuthForVerification: boolean
@@ -97,31 +111,36 @@ export type SettingsContextType = {
   settings: MySettings
   updateSettings: (newSettings: Partial<MySettings>) => Promise<void>
   deleteSettingsKeys: (keysToDelete: string[]) => Promise<void>
-  resetSettings: () => Promise<void>
+  resetSettings: (passportIds: string[]) => Promise<void>
   loadPassports: () => Promise<void>
   passports: Record<string, PassportViewModel>
   savePassport: (
     passportData: PassportViewModel,
-    isUnsupported?: boolean,
+    idSupport?: IdSupport,
     _masterKey?: string,
   ) => Promise<void>
+  startBaseProofsInBackground: (
+    passportData: PassportViewModel,
+    registryClient: RegistryClient,
+  ) => void
   saveMockPassports: () => Promise<void>
   deletePassport: (id: string) => Promise<void>
   deleteAllPassports: () => Promise<void>
+  deleteUnreadableIds: () => Promise<void>
   getPassportFromId: (passportId: string) => PassportViewModel | undefined
   getPassportIdFromNumber: (passportNumber: string) => string | undefined
   currentPassport: PassportViewModel | null
   getCommitmentSalt: () => Promise<string>
   failedToLoadPassport: boolean
+  savedIdsUnreadable: boolean
   passportsLoaded: boolean
   getMrzs: () => Promise<string[]>
-  addUnsupportedId: (id: string) => void
   checkUnsupportedId: (id: string) => boolean
+  rememberIdSupport: (id: string, idSupport: IdSupport) => Promise<void>
   getBaseSubproofs: (
     id: string,
     passport: PassportViewModel,
-    devMode?: boolean,
-    forceLowMemoryProver?: boolean,
+    registryClient: RegistryClient,
   ) => Promise<ProofResult[] | undefined>
   canGenerateProofs: () => boolean
   clearBaseProofs: () => Promise<void>
@@ -143,11 +162,17 @@ const SettingsContext = createContext<SettingsContextType | undefined>(undefined
 // Provider component
 export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<MySettings>(defaultSettings)
+
+  // Registry clients are also created outside React, so the override lives in a module
+  useEffect(() => {
+    setLocalCircuitsUrl(settings.localCircuitsUrl)
+  }, [settings.localCircuitsUrl])
   const [passports, setPassports] = useState<Record<string, PassportViewModel>>({})
   // Use a ref to store the master key in memory to ensure that always the latest
   // value is read to prevent unnecessary read to the keychain
   const masterKeyRef = useRef<string | undefined>(undefined)
   const [failedToLoadPassport, setFailedToLoadPassport] = useState(false)
+  const [savedIdsUnreadable, setSavedIdsUnreadable] = useState(false)
   const [passportsLoaded, setPassportsLoaded] = useState(false)
   const [proofGenerationEventListener, setProofGenerationEventListener] = useState<
     ((event: ProofGenerationEvent) => void) | undefined
@@ -175,20 +200,10 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     null,
   )
 
-  const isDevModeEnabled = useMemo(() => {
-    try {
-      if (!settings.passports || settings.passports.length === 0) {
-        return false
-      }
-      const mockPassports = Object.keys(PASSPORTS).map((x) => PASSPORTS[x])
-      const mockPassportIds = mockPassports.map((passport) => getPassportUniqueId(passport))
-      // Find if there are any mock passports
-      return mockPassportIds.some((id) => settings.passports.some((p) => p.id === id))
-    } catch (error) {
-      console.error("Error checking if dev mode is enabled: " + error)
-      return false
-    }
-  }, [settings.passports])
+  const isDevModeEnabled = useMemo(
+    () => Object.values(passports).some((passport) => isMockPassport(passport)),
+    [passports],
+  )
 
   const toggleDevMode = async () => {
     if (isDevModeEnabled) {
@@ -196,6 +211,19 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } else {
       await saveMockPassports()
     }
+  }
+
+  const markSavedIdsUnreadable = async (error: unknown) => {
+    setSavedIdsUnreadable(true)
+    await reportError(
+      new ZKPassportError(
+        "Error loading IDs: " + error,
+        ErrorType.SAVED_IDS_UNREADABLE,
+        undefined,
+        undefined,
+        { showUser: false },
+      ),
+    )
   }
 
   /**
@@ -223,13 +251,17 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         await saveToSecureStorage(MASTER_KEY_KEYCHAIN_SERVICE, newMasterKey, true)
         // Set the master key in memory and return it
         masterKeyRef.current = newMasterKey
+        setCameraReadIdKey(newMasterKey)
         return newMasterKey
       }
       // Otherwise, set the master key in memory and return it
       masterKeyRef.current = masterKeyFromStorage
+      setCameraReadIdKey(masterKeyFromStorage)
       return masterKeyFromStorage
     } catch (error) {
       console.log("Error getting master key: " + error)
+      // Unlike a cancelled fingerprint check, a stored key that can't be decrypted fails on every retry
+      if ((error as { code?: string }).code === "ERR_DECRYPT") await markSavedIdsUnreadable(error)
       return null
     }
   }
@@ -261,9 +293,19 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     })
   }
 
-  // TODO: This needs to be improved, a structure that makes it easy to query the registry to see if an ID is supported or not
-  const addUnsupportedId = (id: string) => {
-    setSettings((prev) => ({ ...prev, unsupportedIds: [...(prev.unsupportedIds ?? []), id] }))
+  // The flag list drives the ID card banner and the request block. The latest completed
+  // check wins, so a flag can clear again later; a skipped check keeps the old result.
+  const rememberIdSupport = async (id: string, idSupport: IdSupport) => {
+    if (idSupport === IdSupport.UNKNOWN) return
+    const storedSettings = await storage.getItem("settings")
+    const flaggedIds: string[] = storedSettings
+      ? (JSON.parse(storedSettings).unsupportedIds ?? [])
+      : []
+    const otherFlaggedIds = flaggedIds.filter((flaggedId) => flaggedId !== id)
+    await updateSettings({
+      unsupportedIds:
+        idSupport === IdSupport.UNSUPPORTED ? [...otherFlaggedIds, id] : otherFlaggedIds,
+    })
   }
 
   const getPassportIdFromNumber = (passportNumber: string) =>
@@ -283,6 +325,58 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setCurrentPassportForError(null)
   }
 
+  // A chip ID we can't prove can be read by camera instead; the camera read replaces it
+  const canReadByCamera = !!currentPassportForError?.sod
+
+  const readByCameraInstead = (reset: () => void) => {
+    const passport = currentPassportForError as PassportViewModel
+    reset()
+    router.push({
+      pathname: "/scan-passport",
+      params: {
+        initialStep: "SCAN_REGULAR_PASSPORT",
+        documentType: passport.mrz.startsWith("P") ? DocumentType.PASSPORT : DocumentType.ID_CARD,
+        replaceId: getPassportUniqueId(passport),
+      },
+    })
+  }
+
+  const certificateModal = (
+    modal: CertificateModalState,
+    reset: () => void,
+    title: string,
+    description: string,
+  ) => {
+    const sendReport = async () => {
+      if (modal.error && !modal.autoReported) await sendErrorToAPI(toErrorLog(modal.error))
+      await sendAnonymousMetadata(currentPassportForError as PassportViewModel)
+      reset()
+    }
+    return (
+      <AlertModal
+        visible={modal.visible}
+        onClose={reset}
+        icon={require("@/assets/images/zkpassport-logo.png")}
+        iconSize={50}
+        title={title}
+        buttonText2={t("modals.certificateMissing.notNow")}
+        {...(canReadByCamera
+          ? {
+              description: `${description} ${t("modals.certificateMissing.cameraInstead")}`,
+              buttonText: t("scanning.readPhotoPageInstead"),
+              onAccept: () => readByCameraInstead(reset),
+              middleButtonText: t("modals.certificateMissing.sendReport"),
+              onMiddle: sendReport,
+            }
+          : {
+              description,
+              buttonText: t("modals.certificateMissing.sendReport"),
+              onAccept: sendReport,
+            })}
+      />
+    )
+  }
+
   const currentPassport = useMemo(
     () =>
       settings.activePassport && passports[settings.activePassport]
@@ -291,8 +385,18 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [settings.activePassport, passports],
   )
 
+  const clearStaleProofRun = async () => {
+    const storedSettings = await storage.getItem("settings")
+    if (!storedSettings) return
+    const reset = staleProofRunReset(JSON.parse(storedSettings))
+    if (reset) await updateSettings(reset)
+  }
+
   useEffect(() => {
-    loadPassports().finally(() => setPassportsLoaded(true))
+    loadPassports()
+      .then(clearStaleProofRun)
+      .catch((error) => console.warn("Error loading IDs at startup", error))
+      .finally(() => setPassportsLoaded(true))
     AppState.addEventListener("change", async (state: AppStateStatus) => {
       // Lifecycle events don't work properly on Android, so we don't use them
       if (Platform.OS === "android") {
@@ -312,17 +416,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           updateSettings({
             cleanExitDuringProofGeneration: false,
           })
-          // TODO: Look into fixing this
-          /*
-          .then(async () => {
-            if (actualCurrentPassport && parsedSettings.activePassport) {
-              try {
-                await getBaseSubproofs(parsedSettings.activePassport, actualCurrentPassport)
-              } catch (error) {
-                console.error("Error generating base subproofs: " + getErrorMessage(error))
-              }
-            }
-          })*/
         }
       }
     })
@@ -428,7 +521,8 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }
 
-  const resetSettings = async () => {
+  // Ids come from the caller: right after app start the settings in memory are still empty
+  const resetSettings = async (passportIds: string[]) => {
     if (Platform.OS === "ios") {
       // TODO: remove this later as this should be removed during the migration
       // done in getAllPassportsData
@@ -440,8 +534,8 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       // Remove any potential legacy passport keys from the keychain
       try {
-        for (const pass of settings.passports) {
-          await deleteFromSecureStorage(`passport${pass.id}`)
+        for (const id of passportIds) {
+          await deleteFromSecureStorage(`passport${id}`)
         }
       } catch (error) {
         console.error("Error resetting IDs: " + error)
@@ -457,14 +551,16 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         await deleteFromSecureStorage(`${ALL_PASSPORTS_KEYCHAIN_SERVICE}Key`)
 
         // Remove any potential legacy passport keys from the keychain
-        for (const pass of settings.passports) {
-          await deleteFromSecureStorage(`passport${pass.id}Key`)
-          await AsyncStorage.removeItem(`passport${pass.id}`)
+        for (const id of passportIds) {
+          await deleteFromSecureStorage(`passport${id}Key`)
+          await AsyncStorage.removeItem(`passport${id}`)
         }
       } catch (error) {
         console.error("Error resetting IDs: " + error)
       }
     }
+
+    await removeStoredFaceMatchAttestations(passportIds)
 
     // Preserve the UUID when resetting settings
     const currentUuid = settings.userUuid
@@ -481,18 +577,30 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }
 
+  /** The settings as stored, which a save earlier in the same handler has already updated */
+  const readStoredSettings = async (): Promise<MySettings> => {
+    try {
+      const stored = await storage.getItem("settings")
+      if (stored) return { ...settings, ...(JSON.parse(stored) as Partial<MySettings>) }
+    } catch (error) {
+      console.warn("Error reading settings", error)
+    }
+    return settings
+  }
+
   const deletePassport = async (id: string) => {
     setPassports((prev) => {
       const newPassports = { ...prev }
       delete newPassports[id]
       return newPassports
     })
-    const passportsWithoutDeletedOne = settings.passports.filter((p) => p.id !== id)
+    const current = await readStoredSettings()
+    const passportsWithoutDeletedOne = (current.passports ?? []).filter((p) => p.id !== id)
     const newActivePassport =
-      settings.activePassport === id && passportsWithoutDeletedOne.length > 0
+      current.activePassport === id && passportsWithoutDeletedOne.length > 0
         ? passportsWithoutDeletedOne[0].id
         : passportsWithoutDeletedOne.length > 0
-          ? settings.activePassport
+          ? current.activePassport
           : undefined
 
     // Get existing passports from keychain
@@ -507,6 +615,8 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     // TODO: Do we remove the history associated with the ID aswell?
+
+    await removeStoredFaceMatchAttestations([id])
 
     await updateSettings({
       passports: passportsWithoutDeletedOne,
@@ -541,6 +651,8 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // Save updated passports dictionary back to keychain
     await saveAllPassportsData(allPassportsData || {})
 
+    await removeStoredFaceMatchAttestations(ids)
+
     // Update settings
     await updateSettings({
       passports: passportsWithoutDeletedOnes,
@@ -553,13 +665,9 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setPassports({})
     const newActivePassport = undefined
 
-    // Get existing passports from keychain
-    const allPassportsData = await getAllPassportsData()
+    await saveAllPassportsData({})
 
-    // Remove the passport from the dictionary
-    if (allPassportsData) {
-      await saveAllPassportsData({})
-    }
+    await removeStoredFaceMatchAttestations(settings.passports.map((p) => p.id))
 
     await updateSettings({
       passports: [],
@@ -571,9 +679,21 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     })
   }
 
+  // The stored master key can't open the saved IDs, so both are replaced
+  const deleteUnreadableIds = async () => {
+    await deleteFromSecureStorage(MASTER_KEY_KEYCHAIN_SERVICE)
+    masterKeyRef.current = undefined
+    await deleteAllPassports()
+    setFailedToLoadPassport(false)
+    setSavedIdsUnreadable(false)
+  }
+
+  // By issuing state rather than ID, so mock passports an older release saved go too
   const deleteMockPassports = async () => {
-    const mockPassports = Object.keys(PASSPORTS).map((x) => PASSPORTS[x])
-    const mockPassportIds = mockPassports.map((passport) => getPassportUniqueId(passport))
+    const allPassportsData = (await getAllPassportsData()) || {}
+    const mockPassportIds = Object.keys(allPassportsData).filter((id) =>
+      isMockPassport(allPassportsData[id]),
+    )
     await deleteMultiplePassports(mockPassportIds)
   }
 
@@ -609,21 +729,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setPassports(allPassportsData)
 
     console.log("Mock passports saved")
-    // TODO: Look into fixing this
-    /*
-    InteractionManager.runAfterInteractions(async () => {
-      console.log("Base subproofs generation started")
-      try {
-        await getBaseSubproofs(
-          Object.keys(allPassportsData)[0],
-          allPassportsData[Object.keys(allPassportsData)[0]],
-        )
-      } catch (error) {
-        console.error("Error generating base subproofs:", error)
-        Alert.alert(t("errors.proofGenerationError"), getErrorMessage(error))
-      }
-      console.log("Base subproofs generation finished")
-    })*/
   }
 
   const loadPassports = async () => {
@@ -635,6 +740,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     if (storedSettings && storedSettings.passports && storedSettings.passports.length > 0) {
       try {
+        const storedPassportIds = storedSettings.passports.map((p) => p.id)
         // Pass it the storedSettings fetched above to make sure to have the latest settings
         // available, otherwise on cold start, there may be empty while they shouldn't
         const allPassportsData = await getAllPassportsData(storedSettings)
@@ -648,7 +754,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (storedSettings.passports.length !== Object.keys(allPassportsData).length) {
           // If the number of passports in the settings is different from the number of passports in the keychain,
           // then we need to reset the settings
-          await resetSettings()
+          await resetSettings(storedPassportIds)
           return
         }*/
         for (const pass of storedSettings.passports) {
@@ -667,7 +773,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ) {
               console.log("Passport is not from minimum supported version, deleting")
               // Reset the settings
-              await resetSettings()
+              await resetSettings(storedPassportIds)
               break
             }
             if (passport.nationality === "ZKR") {
@@ -680,7 +786,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               if (containsOnlyZeros) {
                 console.log("Old unsupported ZKR passport, deleting")
                 // Reset the settings
-                await resetSettings()
+                await resetSettings(storedPassportIds)
                 Alert.alert(
                   t("errors.oldUnsupportedZKRPassport"),
                   t("errors.oldUnsupportedZKRPassportDescription"),
@@ -705,15 +811,35 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ) {
           const actualCurrentPassport = _passports[storedSettings.activePassport]
           if (actualCurrentPassport) {
-            console.error(
-              "The app quit unexpectedly during the generation of the proofs. Failed with this circuit: " +
-                storedSettings.circuitBeingProven,
-            )
-            const reportMetadata = await shouldAutoReportError(hasErrorReportingConsent)
+            const runExit = await getFirstExitAfter(storedSettings.startedGeneratingBaseSubproofsAt)
+            // Without Android's answer (iOS, Android < 11) the quit is reported, as it can be a crash
+            const shouldReport = !runExit || isAppFault(runExit)
+            if (shouldReport) {
+              await reportError(
+                new ZKPassportError(
+                  "The app quit unexpectedly during the generation of the proofs. Failed with this circuit: " +
+                    storedSettings.circuitBeingProven,
+                  ErrorType.APP_QUIT_UNEXPECTEDLY,
+                  undefined,
+                  {
+                    circuit_name: storedSettings.circuitBeingProven,
+                    // The flag can be left over from a run before an app update
+                    run_started_at: storedSettings.startedGeneratingBaseSubproofsAt
+                      ? new Date(storedSettings.startedGeneratingBaseSubproofsAt).toISOString()
+                      : undefined,
+                    run_exit: runExit ?? undefined,
+                  },
+                ),
+                null,
+                actualCurrentPassport,
+              )
+            }
+            const reportMetadata =
+              shouldReport && (await shouldAutoReportError(hasErrorReportingConsent))
             if (reportMetadata) {
-              const client = new RegistryClient({
-                chainId: 11155111,
-              })
+              // The Sepolia registry holds the mainnet certificates and the ZKR mock ones, so the
+              // CSCA of a mock ID is found too
+              const client = createAppRegistryClient("ethereum_sepolia")
               const { certificates } = await client.getCertificates(undefined, {
                 validate: false,
               })
@@ -929,7 +1055,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return {}
       }
     } catch (error: any) {
-      console.error("Error loading IDs: " + error)
+      await markSavedIdsUnreadable(error)
       setFailedToLoadPassport(true)
       return {}
     }
@@ -994,25 +1120,36 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return !!allPassportsData && !!allPassportsData[id]
   }
 
-  const getBaseSubproofs = async (
+  // Run one at a time: a caller that arrives mid-run waits, then finds the saved proofs
+  const baseSubproofQueueRef = useRef<Promise<unknown>>(Promise.resolve())
+
+  const getBaseSubproofs = (
     id: string,
     passport: PassportViewModel,
-    devMode: boolean,
-    forceLowMemoryProver?: boolean,
+    registryClient: RegistryClient,
   ) => {
-    // Check if the base subproofs are already being generated
-    // and if it's been less than 2 minutes since the generation started
-    // to avoid generating the base subproofs multiple times
-    if (
-      settings.generatingBaseSubproofs &&
-      Date.now() - settings.startedGeneratingBaseSubproofsAt < 1000 * 60 * 2
-    ) {
-      return
-    }
+    const run = baseSubproofQueueRef.current.then(() =>
+      loadOrGenerateBaseSubproofs(id, passport, registryClient),
+    )
+    // Drop the result: the queue only needs to know the run ended, either way
+    baseSubproofQueueRef.current = run.then(
+      () => {},
+      () => {},
+    )
+    return run
+  }
+
+  const loadOrGenerateBaseSubproofs = async (
+    id: string,
+    passport: PassportViewModel,
+    registryClient: RegistryClient,
+  ) => {
     const storedSettings: MySettings = await loadSettings()
-    let { circuitManifest, circuitVersion } = await checkManifestVersion()
-    let baseSubproofs = await checkDuplicateProofs(circuitVersion, storedSettings, id)
-    if (baseSubproofs && baseSubproofs.length === 3) {
+    let { circuitManifest, circuitVersion } = await checkManifestVersion(registryClient)
+    let baseSubproofs = await checkDuplicateProofs(circuitVersion, storedSettings, id, passport)
+    // A chip passport has three base proofs; a camera read or an Aadhaar has one
+    const expectedBaseProofCount = hasSingleBaseProof(passport) ? 1 : 3
+    if (baseSubproofs && baseSubproofs.length === expectedBaseProofCount) {
       return baseSubproofs
     } else if (canGenerateProofs()) {
       if (!passport) {
@@ -1024,7 +1161,8 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       let currentCircuit = ""
       const proofGenerationTimer = createOperationTimer("proof_generation")
-      if (isIDSupported(passport)) {
+      // A passport read by camera is "supported" through its attested ID proof
+      if (hasSingleBaseProof(passport) || isIDSupported(passport)) {
         try {
           baseSubproofs = []
           await updateSettings({
@@ -1048,7 +1186,11 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             return
           }
           console.log("Generating base subproofs...")
-          const proofService = BaseProofService.getInstance()
+          const proofService = isAadhaarPassport(passport)
+            ? AadhaarBaseProofService.getInstance()
+            : isChiplessPassport(passport)
+              ? Tier2BaseProofService.getInstance()
+              : BaseProofService.getInstance()
 
           // Create handler functions inline (since we can't use hooks here)
           const baseProofProgressHandler = (stage: string, details: any) => {
@@ -1077,13 +1219,12 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             passport,
             circuitManifest,
             salt,
-            forceLowMemoryProver,
             onProgress: baseProofProgressHandler,
             onTimingOperation: baseProofTimingHandler,
             onError: baseProofErrorHandler,
             checkRAM: async () => checkRAMAndWarnUser(t),
             updateSettings,
-            devMode,
+            registryClient,
           })
 
           const proofTiming = proofGenerationTimer.end()
@@ -1148,12 +1289,18 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             showCSCAModal(error, passport, autoReported)
             throw error
           } else if (error instanceof UnsupportedPassportError) {
-            // Handle unsupported passport error with modal
-            // Store error and passport for modal
             setCurrentPassportForError(passport)
             const autoReported = await reportError(error, null, passport)
-
             showUnsupportedModal(error, passport, autoReported)
+            // The onboarding check may have skipped this ID (for example offline),
+            // so remember the result here as well.
+            await rememberIdSupport(id, IdSupport.UNSUPPORTED)
+            throw error
+          } else if (
+            error instanceof ZKPassportError &&
+            error.errorType === ErrorType.DOWNLOAD_ERROR
+          ) {
+            // The caller shows it: a run in the background must not interrupt the screen
             throw error
           } else if (error instanceof ZKPassportError) {
             // Already a properly typed error - just report and re-throw
@@ -1208,15 +1355,30 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return passports[passportId]
   }
 
+  const startBaseProofsInBackground = (
+    passportData: PassportViewModel,
+    registryClient: RegistryClient,
+  ) => {
+    // Proofs come from the chip's signed data, which a passport read by camera doesn't have
+    if (isChiplessPassport(passportData)) return
+    // Wait for the screen change to finish: proving during it has crashed the drawing code
+    InteractionManager.runAfterInteractions(() => {
+      getBaseSubproofs(getPassportUniqueId(passportData), passportData, registryClient).catch(
+        (error) => console.log("Error generating base subproofs in background:", error),
+      )
+    })
+  }
+
   const savePassport = async (
     passportData: PassportViewModel,
-    isUnsupported: boolean = false,
+    idSupport: IdSupport = IdSupport.UNKNOWN,
     _masterKey?: string,
   ) => {
     let id: string
     try {
-      // Generate a deterministic ID from the passport data
-      id = bytesToHex(sha256(passportData.sod.signerInfo.signature.toUInt8Array()))
+      id = getPassportUniqueId(passportData)
+      // Runs even when the ID is already stored, so a rescan can update the flag
+      await rememberIdSupport(id, idSupport)
       if (await hasPassportId(id)) {
         if (passports[id]) {
           // Update the active passport to the one that was just scanned
@@ -1240,10 +1402,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       // Update state
       setPassports((prev) => ({ ...prev, [id]: passportData }))
 
-      // Don't wait for the base subproofs to be generated
-      // do it in the background
-      console.log("Starting base subproofs generation")
-
       // Ensure we have a valid array to work with
       const currentPassports = Array.isArray(settings.passports) ? settings.passports : []
       // Check if passport already exists in the list
@@ -1255,34 +1413,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         passports: passportExists ? currentPassports : [...currentPassports, { id: id }],
         hasAddedIdBefore: true,
       })
-
-      // Add to unsupported list if needed
-      if (isUnsupported) {
-        addUnsupportedId(id)
-      }
     } catch (error) {
       console.error("Error saving ID data: " + error)
       // Implement error handling here
     }
 
-    // Validate passport data
-    validatePassportData(passportData)
-
-    try {
-      InteractionManager.runAfterInteractions(async () => {
-        console.log("Base subproofs generation started")
-        try {
-          await getBaseSubproofs(id, passportData, false, true)
-        } catch (error) {
-          // The error has already been reported inside getBaseSubproofs
-          // Just log for debugging purposes
-          console.log("Error generating base subproofs in background:", error)
-        }
-        console.log("Base subproofs generation finished")
-      })
-    } catch (error) {
-      console.log("Error generating base subproofs:", error)
-    }
+    // Validate passport data; a camera read or an Aadhaar has no SOD to validate
+    if (passportData.sod) validatePassportData(passportData)
   }
 
   const canGenerateProofs = () => {
@@ -1292,36 +1429,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }
 
   const getOrCreateUuid = async (): Promise<string> => {
-    // Check if UUID already exists in settings
     if (settings.userUuid) {
       return settings.userUuid
     }
 
-    // Check if UUID exists in AsyncStorage (persistent storage)
-    try {
-      const existingUuid = await storage.getItem("deviceUuid")
-      if (existingUuid) {
-        // Update settings with the persistent UUID
-        await updateSettings({ userUuid: existingUuid })
-        return existingUuid
-      }
-    } catch (error) {
-      console.error("Error checking existing UUID: " + error)
-    }
-
-    const uuid = uuidv4()
-
-    // Save to settings
-    await updateSettings({ userUuid: uuid })
-
-    // Save to storage, key should never be deleted
-    try {
-      await storage.setItem("deviceUuid", uuid)
-    } catch (error) {
-      console.error("Error saving UUID to AsyncStorage: " + error)
-    }
-
-    return uuid
+    const deviceUuid = await getOrCreateDeviceUuid(storage)
+    await updateSettings({ userUuid: deviceUuid })
+    return deviceUuid
   }
 
   const getMrzs = async (): Promise<string[]> => {
@@ -1361,18 +1475,21 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         loadPassports,
         passports,
         savePassport,
+        startBaseProofsInBackground,
         saveMockPassports,
         deletePassport,
         deleteAllPassports,
+        deleteUnreadableIds,
         getCommitmentSalt,
         getMasterKey,
         getMrzs,
-        addUnsupportedId,
         checkUnsupportedId,
+        rememberIdSupport,
         getPassportFromId,
         getPassportIdFromNumber,
         currentPassport,
         failedToLoadPassport,
+        savedIdsUnreadable,
         passportsLoaded,
         getBaseSubproofs,
         canGenerateProofs,
@@ -1401,36 +1518,18 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }}
     >
       {children}
-      <AlertModal
-        visible={cscaModal.visible}
-        onClose={resetCSCAModal}
-        onAccept={async () => {
-          await sendErrorToAPI(cscaModal.error as ErrorLog)
-          await sendAnonymousMetadata(currentPassportForError as PassportViewModel)
-          resetCSCAModal()
-        }}
-        icon={require("@/assets/images/zkpassport-logo.png")}
-        iconSize={50}
-        title={t("modals.certificateMissing.title")}
-        description={t("modals.certificateMissing.description")}
-        buttonText={t("modals.certificateMissing.sendReport")}
-        buttonText2={t("modals.certificateMissing.notNow")}
-      />
-      <AlertModal
-        visible={unsupportedModal.visible}
-        onClose={resetUnsupportedModal}
-        onAccept={async () => {
-          await sendErrorToAPI(unsupportedModal.error as ErrorLog)
-          await sendAnonymousMetadata(currentPassportForError as PassportViewModel)
-          resetUnsupportedModal()
-        }}
-        icon={require("@/assets/images/zkpassport-logo.png")}
-        iconSize={50}
-        title={t("modals.unsupportedId.title")}
-        description={t("modals.unsupportedId.description")}
-        buttonText={t("modals.certificateMissing.sendReport")}
-        buttonText2={t("modals.certificateMissing.notNow")}
-      />
+      {certificateModal(
+        cscaModal,
+        resetCSCAModal,
+        t("modals.certificateMissing.title"),
+        t("modals.certificateMissing.description"),
+      )}
+      {certificateModal(
+        unsupportedModal,
+        resetUnsupportedModal,
+        t("modals.unsupportedId.title"),
+        t("modals.unsupportedId.description"),
+      )}
     </SettingsContext.Provider>
   )
 }

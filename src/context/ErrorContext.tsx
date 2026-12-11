@@ -1,6 +1,6 @@
 import React, { createContext, useState, useContext, useEffect, ReactNode } from "react"
 import { Alert } from "react-native"
-import { setJSExceptionHandler, setNativeExceptionHandler } from "react-native-exception-handler"
+import { setJSExceptionHandler } from "react-native-exception-handler"
 import RNRestart from "react-native-restart"
 import { useTranslation } from "react-i18next"
 import {
@@ -8,28 +8,36 @@ import {
   ErrorLog,
   MissingCscaError,
   ZKPassportError,
-  EventType,
   ErrorType,
-  ErrorSubType,
 } from "@/types/Error"
 import {
   clearProofMemoryCrashData,
   getDeviceMetadata,
   getIDMetadata,
   shouldAutoReportError,
+  toErrorLog,
   truncateToLines,
 } from "@/lib/errorUtils"
 import { sendAnonymousMetadata } from "@/lib"
 import { type PassportViewModel } from "@zkpassport/utils"
 import { useStorage } from "@/context/StorageContext"
 import { AlertModal, ErrorOverlay } from "@/components/Modals"
-import { reportDiagnostics, sendDiagnostics } from "@/services/EventReportingService"
+import {
+  discardDeferredEvents,
+  reportDiagnostics,
+  sendDeferredEvents,
+  sendDiagnostics,
+} from "@/services/EventReportingService"
 
 interface ErrorProviderProps {
   children: ReactNode
 }
 
 const ErrorContext = createContext<ErrorContextType | undefined>(undefined)
+
+// Some errors show their own screen, so they are reported without the generic modal
+const shouldShowErrorToUser = (error?: Error) =>
+  !(error instanceof ZKPassportError) || !!error.options?.showUser
 
 export const useError = () => {
   const context = useContext(ErrorContext)
@@ -47,11 +55,13 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
   const [showErrorOverlay, setShowErrorOverlay] = useState<boolean>(false)
   const [currentErrorLog, setCurrentErrorLog] = useState<ErrorLog | null>(null)
   const [hasErrorReportingConsent, setHasErrorReportingConsent] = useState<boolean | null>(null)
+  const [isErrorReportingConsentAsked, setIsErrorReportingConsentAsked] = useState<boolean | null>(
+    null,
+  )
   const [showAutoErrorReportModal, setShowAutoErrorReportModal] = useState<boolean>(false)
   const [autoReportedError, setAutoReportedError] = useState<string | null>(null)
   const [isReportingError, setIsReportingError] = useState<boolean>(false)
   const retryProofGenerationRef = React.useRef<(() => Promise<void>) | null>(null)
-  const [deviceUUID, setDeviceUUID] = useState<string | null>(null)
   const hasRetriedCircuitErrorRef = React.useRef<boolean>(false)
 
   // Helper function to store error logs locally
@@ -68,26 +78,6 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
       console.error("Failed to store error locally: " + storageError)
     }
   }
-
-  // helper to get the device UUID
-  const getDeviceUUID = async () => {
-    const uuid = await storage.getItem("deviceUuid")
-    if (!uuid) {
-      console.log("Device UUID not found")
-    }
-    return uuid
-  }
-
-  // effect that runs when an error occurs
-  useEffect(() => {
-    const fetchDeviceUUID = async () => {
-      const uuid = await getDeviceUUID()
-      if (uuid) {
-        setDeviceUUID(uuid)
-      }
-    }
-    fetchDeviceUUID()
-  }, [error])
 
   const clearError = () => {
     setError(null)
@@ -107,6 +97,7 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
     try {
       const consent = await storage.getItem("errorReportingConsent")
       setHasErrorReportingConsent(consent === "enabled")
+      setIsErrorReportingConsentAsked(consent !== null)
     } catch (error) {
       console.error("Error loading error reporting consent: " + error)
       setHasErrorReportingConsent(false)
@@ -117,6 +108,9 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
     try {
       await storage.setItem("errorReportingConsent", consent ? "enabled" : "disabled")
       setHasErrorReportingConsent(consent)
+      setIsErrorReportingConsentAsked(true)
+      if (consent) void sendDeferredEvents()
+      else void discardDeferredEvents()
     } catch (error) {
       console.error("Error saving error reporting consent: " + error)
     }
@@ -157,8 +151,10 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
       }
 
       // Show success modal on UI thread
-      setAutoReportedError(error?.message || "")
-      setShowAutoErrorReportModal(true)
+      if (shouldShowErrorToUser(error)) {
+        setAutoReportedError(error?.message || "")
+        setShowAutoErrorReportModal(true)
+      }
     } catch (error) {
       console.log("Background error enrichment failed:", error)
     }
@@ -181,32 +177,8 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
 
     try {
       // FAST PATH: Synchronous operations only (critical for UI responsiveness)
-      const errorMessage = typeof error === "string" ? error : error.message
-
-      // Extract timing data from ZKPassportError context
-      let operationTiming = undefined
-      if (error instanceof ZKPassportError && error.context?.timing) {
-        operationTiming = error.context.timing
-      }
-
       // Create basic error log without metadata (fast)
-      const basicErrorLog: ErrorLog = {
-        success: "false",
-        message: errorMessage,
-        context: (error as ZKPassportError).context || undefined,
-        stack: typeof error === "string" ? undefined : error.stack,
-        error_type: (error as ZKPassportError).errorType as
-          | ErrorType
-          | EventType
-          | Error
-          | undefined,
-        error_subtype: (error as ZKPassportError).errorSubType as ErrorSubType | undefined,
-        component_stack: errorInfo?.componentStack || undefined,
-        operation_timing: operationTiming,
-        device_uuid: undefined, // Will be enriched in background
-        id_info: null, // Will be enriched in background
-        device_info: null, // Will be enriched in background
-      }
+      const basicErrorLog = toErrorLog(error, errorInfo)
 
       console.log("Error being reported - Basic Log:", basicErrorLog)
 
@@ -238,7 +210,10 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
       }
 
       // Check state first, then fallback to AsyncStorage if state is null
-      let shouldAutoReport = await shouldAutoReportError(hasErrorReportingConsent, storage)
+      // A failed download means the user is offline or out of storage, so there is nothing to fix.
+      let shouldAutoReport =
+        basicErrorLog?.error_type !== ErrorType.DOWNLOAD_ERROR &&
+        (await shouldAutoReportError(hasErrorReportingConsent, storage))
 
       if (shouldAutoReport) {
         // SLOW PATH: Fire and forget - metadata gathering + API call in background
@@ -250,12 +225,7 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
         // If auto-reporting is disabled, show appropriate error modal based on error type
         setError(error)
         setErrorInfo(errorInfo)
-        // Only show error to user if error is not instance of ZKPassportError or
-        // if error is instance of ZKPassportError and options.showUser is true
-        if (
-          !(error instanceof ZKPassportError) ||
-          (error instanceof ZKPassportError && (error as ZKPassportError).options?.showUser)
-        ) {
+        if (shouldShowErrorToUser(error)) {
           setShowErrorOverlay(true)
         }
       }
@@ -279,7 +249,8 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
     if (!errorLog) {
       return false
     }
-    return sendDiagnostics(errorLog)
+    const { device_info, deviceUuid } = await getDeviceMetadata(storage)
+    return sendDiagnostics({ ...errorLog, device_uuid: deviceUuid || undefined, device_info })
   }
 
   // Set up global JS error handler
@@ -315,22 +286,9 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
       }
     }
 
-    // Set up JS exception handler
+    // Only the JS handler is installed. The library's native handler hid native crashes:
+    // Apple reports showed its own exit instead, and Android crashes never reached Google Play.
     setJSExceptionHandler(jsExceptionHandler, true)
-
-    // Set up native exception handler
-    setNativeExceptionHandler(
-      async (exceptionString) => {
-        // Native exceptions can only be logged - the app will restart automatically
-        const nativeError = new Error(`Native Exception: ${exceptionString}`)
-        console.log("hasErrorReportingConsent, nativeexception: " + hasErrorReportingConsent)
-
-        // Report the native error (this will handle consent checking and modal display)
-        await reportError(nativeError)
-      },
-      true,
-      false,
-    )
 
     return () => {
       // No cleanup needed for exception handlers
@@ -355,6 +313,7 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
         showErrorOverlay,
         setShowErrorOverlay,
         hasErrorReportingConsent,
+        isErrorReportingConsentAsked,
         setErrorReportingConsent,
         showAutoErrorReportModal,
         setShowAutoErrorReportModal,
@@ -365,7 +324,7 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
       }}
     >
       {children}
-      <ErrorOverlay deviceUUID={deviceUUID || ""} />
+      <ErrorOverlay />
       <AlertModal
         visible={
           showAutoErrorReportModal &&
@@ -387,6 +346,7 @@ export const ErrorProvider: React.FC<ErrorProviderProps> = ({ children }) => {
         title={t("modals.errorReport.title")}
         disclaimer={truncateToLines(autoReportedError || "")}
         description={t("modals.errorReport.description")}
+        errorId={currentErrorLog?.error_id}
         buttonText={t("modals.errorReport.dismiss")}
       />
     </ErrorContext.Provider>

@@ -12,5 +12,7 @@ crate-type = ["staticlib", "cdylib"]
 [dependencies]
 jni = "0.21.1"
 base64 = "0.22"
-image = "0.25"
+# The native readers pass in JPEG or PNG, and the output is PNG. The other
+# default formats would add several MB of unused code.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 jpeg2k = { version = "0.10", features = ["image"] }

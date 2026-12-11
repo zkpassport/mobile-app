@@ -100,6 +100,7 @@ export type LivenessProgress = {
 }
 
 export type FaceDetectionResponse = {
+  error?: string
   landmarks: FaceLandmarks
   pitch: number
   yaw: number
@@ -112,6 +113,7 @@ export type FaceDetectionResponse = {
 
 // NEW: Embedding-only response
 export type FaceEmbeddingResponse = {
+  error?: string
   embedding: number[]
 }
 

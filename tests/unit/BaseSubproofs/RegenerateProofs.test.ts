@@ -187,4 +187,27 @@ describe("Regenerate Proofs", () => {
     expect(baseSubproofs).toEqual([])
     expect(baseSubproofs.length).toEqual(0)
   })
+
+  it("renews an attested ID proof once its attestation is 28 days old, on either platform", async () => {
+    const chipless = { sod: undefined } as any
+    const field = (x: number) => BigInt(x).toString(16).padStart(64, "0")
+    const attested = (name: string, scheme: number, daysAgo: number): ProofResult => ({
+      name,
+      version: "1.0.0",
+      proof:
+        [Math.floor(Date.now() / 1000) - daysAgo * 86400, 10, 11, scheme].map(field).join("") +
+        "ab".repeat(64),
+      vkeyHash: "1234",
+    })
+    const settings = (proof: ProofResult) => ({ ...mockSettings, baseSubproofs: { "1": [proof] } })
+    for (const [name, scheme] of [
+      ["attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p384_sha256", 201],
+      ["attested_id_ios", 200],
+    ] as const) {
+      const recent = attested(name, scheme, 27)
+      expect(await checkDuplicateProofs("1.0.0", settings(recent), "1", chipless)).toEqual([recent])
+      const old = attested(name, scheme, 29)
+      expect(await checkDuplicateProofs("1.0.0", settings(old), "1", chipless)).toEqual([])
+    }
+  })
 })

@@ -2,35 +2,31 @@ import React, { useEffect, useState, useRef, useMemo, useCallback } from "react"
 import {
   View,
   StyleSheet,
-  Dimensions,
   Alert,
   ScrollView,
   StatusBar,
-  Platform,
   TouchableOpacity,
   NativeSyntheticEvent,
   NativeScrollEvent,
   Animated,
   LayoutChangeEvent,
   Linking,
+  Text,
 } from "react-native"
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake"
 import {
   AccessRequestHeader,
   IDSelectedCard,
-  VerificationCriteriaList,
+  RequestedInfo,
   AccessRequestActions,
-  CriteriaItem,
   type AccessRequestActionsHandle,
 } from "./AccessRequest"
 import { UnableToContinue } from "./AccessRequest/UnableToContinue"
 import { PrivacySummaryModal } from "./AccessRequest/PrivacySummaryModal"
 import {
   CircuitManifest,
-  getDSCProofPublicInputCount,
-  getMerkleRootFromDSCProof,
-  getProofData,
-  IDCredential,
+  FacematchMode,
+  getChainFromQuery,
   NullifierType,
   PassportViewModel,
   ProofResult,
@@ -38,12 +34,13 @@ import {
   QueryResult,
 } from "@zkpassport/utils"
 import { useWebSocket } from "@/context/WebSocketContext"
+import { canGenerateProofForCircuit, getPassportFieldsFromQuery } from "@/lib/credentials"
 import {
-  canGenerateProofForCircuit,
-  getAccessItems,
-  getPassportFieldsFromQuery,
-  hasQueryResultFalseValue,
-} from "@/lib/credentials"
+  buildRequestedItems,
+  emptyRequestedItems,
+  hasUnmetCheck,
+  RequestedItems,
+} from "@/lib/requestedItems"
 import {
   checkManifestVersion,
   clearCachedCircuitManifest,
@@ -51,13 +48,16 @@ import {
 } from "@/lib/circuit-matcher"
 import { useSettings } from "@/context/SettingsContext"
 import { useError } from "@/context/ErrorContext"
-import { isIDSupported } from "@zkpassport/utils"
+import {
+  getVerificationMethodForPassport,
+  isIDSupported,
+  VerificationMethod,
+} from "@zkpassport/utils"
 import { useTranslation } from "react-i18next"
 import { createOperationTimer, OperationTimer } from "@/services/TimingService"
-import { getPassportUniqueId, getVersion } from "@/lib"
+import { getErrorMessage, getPassportUniqueId } from "@/lib"
 import {
   AppAttestNotSupportedError,
-  FaceMatchMetrics,
   EventType,
   ErrorType,
   ZKPassportError,
@@ -72,23 +72,38 @@ import {
 } from "@/lib/errorUtils"
 import { useProofGenerationHandlers } from "@/hooks/proof"
 import { reportActivity } from "@/services/ActivityReportingService"
-import { reportEvent } from "@/services/EventReportingService"
+import { reportEvent, RequestBlockedReason } from "@/services/EventReportingService"
 import { createStepTimer, ProofStep } from "@/lib/proofSteps"
 import BaseProofService, { DisclosureProofService } from "@/services/ProofService"
 import { useAnimatedProgress } from "@/hooks/useAnimatedProgress"
 import { DisclosureProofErrors, ProofModeEnum, StageEnum } from "@/types/ProofService"
-import { extractAndroidAttestationMetadata } from "@/services/facematch/android-cert-metadata"
 import FaceMatch from "./facematch/FaceMatch"
-import { FaceMatchError, FaceMatchService, Faceprint } from "@/services/facematch/facematch"
+import {
+  ATTESTED_ID_ATTESTATION_RENEWAL_AGE_MS,
+  FaceMatchError,
+  FaceMatchService,
+} from "@/services/facematch/facematch"
 import { DiskStorageService } from "@/services/StorageService"
 import AppAttest from "../../modules/app-attest-module"
-import { FaceMatchMode, type CosineScore } from "@/services/facematch/asn"
+import { FaceMatchMode } from "@/services/facematch/asn"
 import { AttestationContainer } from "@/services/facematch/facematch"
 import { getLoadingText } from "@/lib/utils/accessReq"
 import { LoadingOverlay } from "./AccessRequest/LoadingOverlay"
 import { HistoryService } from "@/services/HistoryService"
-// import { setAccessRequestVisible, setCurrentDeepLinkTopic } from "@/lib/navigationState"
 import { msgFromError } from "@/services/facematch/utils"
+import { createAppRegistryClient } from "@/lib/registry"
+import { getCertificateRootFromBaseProofs } from "@/lib/certificateRoot"
+import { hasSingleBaseProof, isChiplessPassport } from "@/lib/chiplessPassport"
+import { isPassportAccepted } from "@/lib/verificationMethodPolicy"
+import { isSchemeAllowedFor } from "@/lib/features"
+import { prefetchFaceMatchModels } from "@/services/facematch/models"
+import { restartSrsDownload, waitForSrsDownload } from "@/lib/noir"
+import {
+  attestFaceScan,
+  faceSubjectFromPassport,
+  type FaceScan,
+  reportAttestationGenerated,
+} from "@/services/facematch/attestation"
 import { router } from "expo-router"
 import { LinearGrad } from "./ui/Text/LinearGradient"
 import { useQRScanner } from "@/context/QRScannerContext"
@@ -96,9 +111,7 @@ import { ArrowDown } from "lucide-react-native"
 import { LinearGradient } from "expo-linear-gradient"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { authenticateWithBiometrics } from "@/lib/permissions"
-import { RegistryClient } from "@zkpassport/registry"
-
-const { width } = Dimensions.get("window")
+import { type RegistryClient } from "@zkpassport/registry"
 
 const getBaseFailure = (error: unknown): { step?: ProofStep; circuit?: string } => {
   if (!(error instanceof ZKPassportError)) return {}
@@ -122,16 +135,27 @@ const isSafeReturnUrl = (url: string | null | undefined): url is string => {
   return !["javascript", "data", "file"].includes(scheme)
 }
 
+// Throws "Unsupported chain" when the request is bound to a chain without a registry
+const createRequestRegistryClient = (request: QRCodeData | null): RegistryClient =>
+  createAppRegistryClient(getChainFromQuery(request?.query ?? {}, request?.devMode ?? false))
+
 interface AccessRequestViewProps {
   onClose: () => void
   credentialsRequest: QRCodeData | null
   passport: PassportViewModel | null
+  approved?: boolean
 }
 
-const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequestViewProps) => {
+const AccessRequestView = ({
+  onClose,
+  credentialsRequest,
+  passport,
+  approved = false,
+}: AccessRequestViewProps) => {
   const { t } = useTranslation()
   const {
     isDomainVerified,
+    domainTrust,
     notifyAccept,
     notifyReject,
     notifyError,
@@ -161,15 +185,12 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
   const [isLoading, setIsLoading] = useState(false)
   const [isComplete, setIsComplete] = useState(false)
   const circuitManifestRef = useRef<CircuitManifest | null>(null)
-  const [waitingForBaseSubproofs, setWaitingForBaseSubproofs] = useState(false)
   const [domainVerifying, setDomainVerifying] = useState(false)
-  // Add state for tooltip visibility
-  const [hasNotifiedAccept, setHasNotifiedAccept] = useState(false)
   const [queryResults, setQueryResults] = useState<QueryResult | null>(null)
   const [loadingText, setLoadingText] = useState(t("accessRequest.verifying"))
   const accessRequestTimerRef = useRef<OperationTimer | null>(null)
   const [showFaceMatch, setShowFaceMatch] = useState(false)
-  const faceMatchTimerRef = useRef<OperationTimer | null>(null)
+  const [srsDownloadProgress, setSrsDownloadProgress] = useState(1)
   // Cache FaceMatch attestation for retries when base proofs are still generating
   const facematchAttestationRef = useRef<AttestationContainer | null>(null)
   const closeModalScheduledRef = useRef(false)
@@ -180,11 +201,18 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
     requestId,
     domain: credentialsRequest?.domain ?? "",
     scope: credentialsRequest?.service?.scope,
+    policyId: credentialsRequest?.service?.policyId,
     devMode: credentialsRequest?.devMode ?? false,
+    boundData: credentialsRequest?.query?.bind,
   })
   const reportFinalActivity = (
     requestId: string,
-    fields: { status: "success" | "failed"; errorCode?: string; durationMs?: number },
+    fields: {
+      status: "success" | "failed"
+      errorCode?: string
+      durationMs?: number
+      circuitVersion?: string
+    },
   ) => {
     // Failures report once, but a success always passes: a retry can succeed after a failure
     if (finalActivityReportedRef.current === requestId && fields.status !== "success") return
@@ -198,7 +226,8 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
     reportActivity({ ...activityFields(pubkey), status: "started" })
   }, [credentialsRequest])
   const approvedRequestRef = useRef<string | null>(null)
-  const rejectedRequestRef = useRef<string | null>(null)
+  const notifiedAcceptRef = useRef<string | null | undefined>(undefined)
+  const unapprovedRequestRef = useRef<string | null>(null)
   const proofOutcomeReportedRef = useRef<string | null>(null)
   const requestEventProps = () => ({
     domain: credentialsRequest?.domain ?? undefined,
@@ -250,17 +279,6 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
 
   // TODO: Make the back gesutre do nothing when the loading overlay is visible
 
-  // useEffect(() => {
-  //   setAccessRequestVisible(true)
-  //   if (credentialsRequest?.topic) {
-  //     setCurrentDeepLinkTopic(credentialsRequest.topic)
-  //   }
-
-  //   return () => {
-  //     setAccessRequestVisible(false)
-  //   }
-  // }, [credentialsRequest?.topic])
-
   // Function to measure and update icon position
   // const measureIconPosition = () => {
   //   if (purposeIconRef.current) {
@@ -290,8 +308,6 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
 
     setIsLoading(false)
     setIsComplete(false)
-    setWaitingForBaseSubproofs(false)
-    setHasNotifiedAccept(false)
     // setShowPassportSelector(false)
     setQueryResults(null)
     setLoadingText(t("accessRequest.verifying"))
@@ -306,11 +322,6 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
     }
     accessRequestTimerRef.current = null
 
-    if (faceMatchTimerRef.current?.isRunning()) {
-      faceMatchTimerRef.current.end()
-    }
-    faceMatchTimerRef.current = null
-
     clearProgressAnimation()
     setRetryProofGeneration(null)
   }, [credentialsRequest?.topic, t])
@@ -323,13 +334,26 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
     })()
   }, [activePassport, credentialsRequest])
 
+  // One registry client per request. For a request bound to a chain without a registry, this keeps
+  // the "Unsupported chain" error instead, which handleAccept reports when the user accepts
+  const requestRegistry = useMemo(() => {
+    try {
+      return { client: createRequestRegistryClient(credentialsRequest) }
+    } catch (error) {
+      return { error }
+    }
+  }, [credentialsRequest])
+
   useEffect(() => {
     // Prefetch the circuit manifest so the user doesn't have to wait for it to be fetched
     // when clicking on confirm
-    getCircuitManifest().then((manifest) => {
+    if (!requestRegistry.client) {
+      return
+    }
+    getCircuitManifest(requestRegistry.client).then((manifest) => {
       circuitManifestRef.current = manifest
     })
-  }, [])
+  }, [requestRegistry])
 
   useEffect(() => {
     if (!credentialsRequest?.topic) {
@@ -352,10 +376,10 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
   }, [credentialsRequest?.topic])
 
   useEffect(() => {
-    if (isDomainVerified) {
+    if (isDomainVerified || domainTrust?.status === "unverified") {
       setDomainVerifying(false)
     }
-  }, [isDomainVerified])
+  }, [isDomainVerified, domainTrust])
 
   // Animate scroll indicator appearance/disappearance
   useEffect(() => {
@@ -374,9 +398,11 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
   } = useProofGenerationHandlers({
     accessRequestTimerRef,
     animateProgress,
+    clearProgressAnimation,
     setLoadingText,
     getLoadingText,
     getBaseProofProgressShare,
+    isLoading,
     credentialsRequest,
     notifyError,
     setProgress,
@@ -399,13 +425,12 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
       closeConnection()
       setIsLoading(false)
       setIsComplete(false)
-      setHasNotifiedAccept(false)
       setProgress(0)
       startedBaseProofGenerationRef.current = false
       facematchAttestationRef.current = null
       closeModalScheduledRef.current = false
     }, 1000)
-  }, [closeConnection, onClose, setHasNotifiedAccept, setIsComplete, setIsLoading, setProgress])
+  }, [closeConnection, onClose, setIsComplete, setIsLoading, setProgress])
 
   const handleComplete = useCallback(() => {
     const returnDeepLink = credentialsRequest?.returnDeepLink
@@ -417,17 +442,9 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
     closeModal()
   }, [credentialsRequest?.returnDeepLink, closeModal])
 
-  useEffect(() => {
-    if (!settings.generatingBaseSubproofs && waitingForBaseSubproofs) {
-      setWaitingForBaseSubproofs(false)
-      // Use cached facematch attestation if available, this fixes bug where facematch fails to generate after the base proofs are generated
-      handleAccept(true, facematchAttestationRef.current ?? undefined)
-    }
-  }, [settings])
-
   // Keep the screen awake when loading
   useEffect(() => {
-    if (isLoading || showFaceMatch) {
+    if (isLoading) {
       activateKeepAwakeAsync("verification")
     } else {
       deactivateKeepAwake("verification")
@@ -450,21 +467,17 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
     }
   }, [])
 
-  const resetCache = async () => {
-    // Clear all caches
+  const clearProofCaches = async () => {
     await clearBaseProofs()
     await clearCachedCircuitManifest()
+  }
 
-    // Clear facematch cache
-    try {
-      const storage = new DiskStorageService()
-      const facematch = new FaceMatchService({ storage, appAttest: AppAttest })
-      for (const passport of settings.passports) {
-        await facematch.removeKeyId(passport.id)
-      }
-    } catch (error) {
-      console.error("Error clearing facematch cache:", error)
-    }
+  const confirmWithBiometrics = async (): Promise<boolean> => {
+    // Wait so Face ID does not cut off the slider's haptic feedback
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    if (await authenticateWithBiometrics()) return true
+    actionsRef.current?.resetSlider()
+    return false
   }
 
   const handleAccept = async (isRetry = false, facematchAttestation?: AttestationContainer) => {
@@ -490,18 +503,10 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
 
     // Start access request timer
     if (!isRetry) {
-      // Don't require authentication if FaceMatch has already been completed
-      // as it's even stronger check than Face ID
+      // With an attestation, don't prompt again: a fresh scan is a stronger
+      // check than Face ID, and the stored-attestation path runs its own check
       if (settings.requireAuthForVerification && !facematchAttestation) {
-        // If you trigger FaceID too quickly, the haptic feedback of the slider
-        // will be suppressed, so we wait for 300ms to avoid this
-        await new Promise((resolve) => setTimeout(resolve, 300))
-        const result = await authenticateWithBiometrics()
-        if (!result) {
-          // Reset slider to initial position if auth failed
-          actionsRef.current?.resetSlider()
-          return
-        }
+        if (!(await confirmWithBiometrics())) return
       }
       accessRequestTimerRef.current = createOperationTimer("access_request")
 
@@ -520,23 +525,55 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
       if (!activePassport) {
         return
       }
-      if (isIDSupported(activePassport) && canGenerateProofs()) {
+      // The app only opens a request for an accepted ID, but the user can switch IDs after. A
+      // camera-read ID is also checked against the feature flags here, whichever way the request came in
+      const credentialAccepted =
+        isPassportAccepted(
+          activePassport,
+          credentialsRequest?.allowedVerificationMethods,
+          credentialsRequest?.query,
+          {
+            mode: credentialsRequest?.mode,
+            sdkVersion: credentialsRequest?.sdkVersion,
+            uniqueIdentifierType: credentialsRequest?.uniqueIdentifierType,
+          },
+        ) &&
+        (!isChiplessPassport(activePassport) ||
+          (await isSchemeAllowedFor(
+            getVerificationMethodForPassport(activePassport),
+            credentialsRequest?.domain,
+          )))
+      if (
+        (hasSingleBaseProof(activePassport) || isIDSupported(activePassport)) &&
+        credentialAccepted &&
+        canGenerateProofs()
+      ) {
         setIsLoading(true)
+        const { client: registryClient, error: registryError } = requestRegistry
+        if (!registryClient) {
+          // No proof for a chain without a registry could be verified, so none is generated
+          await notifyError(getErrorMessage(registryError))
+          throw registryError
+        }
         if (!isRetry && !settings.generatingBaseSubproofs) {
           animateProgress(0, 5, 10000)
         }
         let baseSubproofs: ProofResult[] | undefined
-        if (!hasNotifiedAccept) {
-          await notifyAccept()
-          setHasNotifiedAccept(true)
-        }
-
-        // Start base subproofs timer
-        if (accessRequestTimerRef.current) {
-          accessRequestTimerRef.current.startSubOperation("base_subproof_generation")
+        const acceptKey = credentialsRequest?.pubkey ?? null
+        if (notifiedAcceptRef.current !== acceptKey) {
+          if (await notifyAccept()) {
+            notifiedAcceptRef.current = acceptKey
+          }
         }
 
         try {
+          await waitForSrsDownload(setSrsDownloadProgress)
+
+          // Start base subproofs timer
+          if (accessRequestTimerRef.current) {
+            accessRequestTimerRef.current.startSubOperation("base_subproof_generation")
+          }
+
           // This is equivalent to using settings.activePassport,
           // but to make sure there isn't a state issue with the active passport
           // we use the passport data itself to generate the unique id
@@ -551,27 +588,22 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
                 passportId,
             )
           }
-          const results = await getBaseSubproofs(
-            passportId,
-            activePassport,
-            credentialsRequest?.devMode ?? false,
-          )
-          if (results) {
-            // Check if the cached proof was generated against the requested chainId
-            const dscProof = results.find((proof) => proof.name?.startsWith("sig_check_dsc"))!
-            // Extract certificate root from the proof
-            const dscProofData = getProofData(dscProof.proof!, getDSCProofPublicInputCount())
-            const certificateRoot = getMerkleRootFromDSCProof(dscProofData)
+          const results = await getBaseSubproofs(passportId, activePassport, registryClient)
+          // An attested ID proof has no certificate root to check
+          if (results && isChiplessPassport(activePassport)) {
+            baseSubproofs = results
+          } else if (results) {
+            // Check if the cached proof was generated against the request's chain
+            const certificateRoot = getCertificateRootFromBaseProofs(results)
 
-            const chainId = credentialsRequest?.devMode ? 11155111 : 1
-            const registryClient = new RegistryClient({ chainId })
             const latestCertificateRoot = await registryClient.getLatestCertificateRoot()
             const latestCertificateRootBigInt = BigInt(latestCertificateRoot)
             if (latestCertificateRootBigInt !== certificateRoot) {
               console.log(
                 `Cached proof was generated against the wrong certificate root, resetting cache. Expected: ${certificateRoot}, Actual: ${latestCertificateRoot}`,
               )
-              await resetCache()
+              // Face attestations do not depend on the certificate registry, so they are kept
+              await clearProofCaches()
               await handleAccept(true, facematchAttestationRef.current ?? undefined)
               return
             }
@@ -583,6 +615,7 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
           }
         } catch (error) {
           setIsLoading(false)
+          actionsRef.current?.resetSlider()
 
           if (
             error instanceof CircuitError &&
@@ -622,7 +655,7 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
             // Set retry callback for proof generation
             setRetryProofGeneration(async () => {
               console.log("Retrying proof generation")
-              await resetCache()
+              await clearProofCaches()
               await handleAccept(true, facematchAttestationRef.current ?? undefined)
             })
 
@@ -668,10 +701,6 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
           return
         }
         if (!baseSubproofs) {
-          if (settings.generatingBaseSubproofs) {
-            setWaitingForBaseSubproofs(true)
-            return
-          }
           setIsLoading(false)
           return
         }
@@ -696,7 +725,10 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
         const salt = await getCommitmentSalt()
         // Use the prefetched circuit manifest if available, otherwise fetch it
         const manifestRef = circuitManifestRef.current ?? undefined
-        const { circuitManifest, circuitVersion } = await checkManifestVersion(manifestRef)
+        const { circuitManifest, circuitVersion } = await checkManifestVersion(
+          registryClient,
+          manifestRef,
+        )
         reportedCircuitVersion = circuitVersion
 
         // Initialize DisclosureProofService
@@ -724,6 +756,7 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
             credentialsRequest: credentialsRequest as QRCodeData,
             salt,
             circuitManifest,
+            registryClient,
             circuitVersion,
             facematchAttestation: facematchAttestation ?? undefined,
             updateSettings,
@@ -848,6 +881,7 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
           reportFinalActivity(credentialsRequest.pubkey, {
             status: "success",
             durationMs: accessRequestTiming?.time_elapsed_ms,
+            circuitVersion,
           })
         }
 
@@ -864,9 +898,7 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
           facematchPassed,
         )
         setQueryResults(finalQueryResult)
-        const historyAccessItems = computeCriteriaItems(finalQueryResult, {
-          includeAsyncStatuses: true,
-        })
+        const historyRequestedItems = collectRequestedItems(finalQueryResult, true)
 
         await HistoryService.addItem(
           { settings, updateSettings },
@@ -874,7 +906,7 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
             passportId: settings.activePassport!,
             passport: activePassport!,
             credentialsRequest: credentialsRequest as QRCodeData,
-            accessItems: historyAccessItems,
+            requestedItems: historyRequestedItems,
           },
         )
 
@@ -886,23 +918,45 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
       } else {
         setIsLoading(true)
 
-        if (!canGenerateProofs()) {
+        const deviceCanGenerateProofs = canGenerateProofs()
+        if (!deviceCanGenerateProofs) {
           await notifyError("The user's device does not have enough memory to proceed")
+        } else if (!credentialAccepted) {
+          await notifyError("This service does not accept the way this ID was verified")
         } else {
           await notifyError("This ID is not supported yet")
         }
 
-        // If the Document is not supported yet or the device doesn't have enough memory
-        // we only sent back the result without proofs to the app that requested it
-        // So the guarantee is weaker here but at least the app can still get some information
-        // and it's up to the app to decide if it wants to proceed or not with this level of guarantee
-        setTimeout(async () => {
-          setIsLoading(false)
-          setIsComplete(true)
-          await notifyDone(
-            getPassportFieldsFromQuery(credentialsRequest?.query!, activePassport!, false, false),
+        if (credentialsRequest?.pubkey) {
+          const errorCode = deviceCanGenerateProofs
+            ? ErrorType.UNSUPPORTED_PASSPORT
+            : ErrorType.DEVICE_MEMORY_TOO_LOW
+          const timing = accessRequestTimerRef.current?.isRunning()
+            ? accessRequestTimerRef.current.end()
+            : undefined
+          reportProofOutcome(
+            credentialsRequest.pubkey,
+            "proof_generation_failed",
+            { error_code: errorCode },
+            timing,
           )
-        }, 1000)
+          reportFinalActivity(credentialsRequest.pubkey, {
+            status: "failed",
+            errorCode,
+            durationMs: timing?.time_elapsed_ms,
+          })
+        }
+
+        setIsLoading(false)
+        const [title, message] = !deviceCanGenerateProofs
+          ? [t("memoryWarningTitle"), t("accessRequest.memoryTooLow")]
+          : !credentialAccepted
+            ? [
+                t("eventPage.title.credentialNotAccepted"),
+                t("scanning.chooseIDType.blocked.policy.title"),
+              ]
+            : [t("eventPage.title.notSupported"), t("eventPage.description.notSupportedIntent")]
+        Alert.alert(title, message, [{ text: t("ok"), onPress: closeModal }])
       }
     } catch (error) {
       console.log(
@@ -924,7 +978,7 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
       // Set retry callback for proof generation
       setRetryProofGeneration(async () => {
         console.log("Retrying proof generation")
-        await resetCache()
+        await clearProofCaches()
         // Use cached FaceMatch attestation if available (required for FaceMatch flows)
         await handleAccept(true, facematchAttestationRef.current ?? undefined)
       })
@@ -966,6 +1020,7 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
           status: "failed",
           errorCode,
           durationMs: errorTiming?.time_elapsed_ms,
+          circuitVersion: reportedCircuitVersion,
         })
       }
     }
@@ -987,8 +1042,8 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
           errorCode: EventType.PROOF_GENERATION_CANCELLED,
         })
       } else {
-        if (rejectedRequestRef.current !== pubkey) {
-          rejectedRequestRef.current = pubkey
+        if (unapprovedRequestRef.current !== pubkey) {
+          unapprovedRequestRef.current = pubkey
           reportEvent("request_rejected", requestEventProps(), pubkey)
         }
         reportFinalActivity(pubkey, {
@@ -1009,13 +1064,50 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
     setRetryProofGeneration(null)
     setIsLoading(false)
     setIsComplete(false)
-    setHasNotifiedAccept(false)
     // Clear cached FaceMatch attestation
     facematchAttestationRef.current = null
     closeScanner() // TESTING, ensures cleanup of the scanner
 
     // close the modal
     onClose()
+  }
+
+  // Nothing contradicts the domain, there was just no page origin to check it against
+  const isDomainUnverified = domainTrust?.status === "unverified"
+
+  const untrustedOrigin =
+    credentialsRequest?.devMode && domainTrust && !domainTrust.trusted
+      ? domainTrust.originHost
+      : undefined
+
+  const handleConfirm = () => {
+    if (!activePassport) return
+    const proceed = async () => {
+      renewsAttestedIdRef.current = await attestedIdNeedsRenewal()
+      if (queryResults?.facematch || renewsAttestedIdRef.current) startFaceMatch()
+      else handleAccept(false)
+    }
+    if (isDomainVerified || isDomainUnverified) return proceed()
+    if (!credentialsRequest?.devMode) return handleDomainNotVerified()
+    if (!untrustedOrigin) return proceed()
+    Alert.alert(
+      t("accessRequest.untrustedOriginTitle"),
+      t("accessRequest.untrustedOriginMessage", {
+        origin: untrustedOrigin,
+        domain: credentialsRequest.domain,
+      }),
+      [
+        {
+          text: t("cancel"),
+          style: "cancel",
+          onPress: () => {
+            setApprovedStartGaveUp(true)
+            actionsRef.current?.resetSlider()
+          },
+        },
+        { text: t("continue"), style: "destructive", onPress: proceed },
+      ],
+    )
   }
 
   const handleDomainNotVerified = () => {
@@ -1032,185 +1124,158 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
     updateSettings({ activePassport: passportId })
   }
 
-  const computeCriteriaItems = useCallback(
-    (result: QueryResult | null, options?: { includeAsyncStatuses?: boolean }): CriteriaItem[] => {
-      if (!result || !credentialsRequest?.query) {
-        return []
-      }
-
-      const accessItems = getAccessItems(
-        credentialsRequest.query,
-        result,
-        t,
-        activePassport ?? undefined,
-      )
-      const includeAsyncStatuses = options?.includeAsyncStatuses ?? false
-
-      return accessItems.map((item, index) => {
-        const sanctionPassed = result.sanctions?.passed
-        const facematchPassed = result.facematch?.passed
-        const passed =
-          item.credential === "bind"
-            ? true
-            : item.credential === "sanctions"
-              ? includeAsyncStatuses
-                ? sanctionPassed !== false
-                : true
-              : item.credential === "facematch"
-                ? includeAsyncStatuses
-                  ? facematchPassed !== false
-                  : true
-                : !hasQueryResultFalseValue(result, item.credential as IDCredential)
-
-        return {
-          id: `criteria-${index}`,
-          question: item.displayName,
-          // Don't show result for sanctions and facematch as they are not pre-checked
-          result:
-            item.credential === "sanctions" || item.credential === "facematch"
-              ? undefined
-              : item.result,
-          criteria: item.description || (passed ? "Passed" : "Failed"),
-          info: item.info,
-          moreInfo: item.moreInfo,
-          isCollapsed: true,
-          passed,
-        }
-      })
-    },
+  const collectRequestedItems = useCallback(
+    (result: QueryResult | null, resultsKnown = false): RequestedItems =>
+      result && credentialsRequest?.query
+        ? buildRequestedItems({
+            query: credentialsRequest.query,
+            result,
+            t,
+            passport: activePassport ?? undefined,
+            resultsKnown,
+          })
+        : emptyRequestedItems(),
     [credentialsRequest?.query, t, activePassport],
   )
 
-  const criteriaItems = computeCriteriaItems(queryResults)
+  const requestedItems = useMemo(
+    () => collectRequestedItems(queryResults),
+    [collectRequestedItems, queryResults],
+  )
 
-  const allCriteriaPassed = useMemo(() => {
-    if (criteriaItems.length === 0) {
-      return true
-    }
-    return criteriaItems.every((item) => item.passed)
-  }, [criteriaItems])
+  const allCriteriaPassed = useMemo(() => !hasUnmetCheck(requestedItems), [requestedItems])
 
-  const meetsAllCriteria = useCallback(() => allCriteriaPassed, [allCriteriaPassed])
+  const recipientName = credentialsRequest?.service?.name || t("requested.thisWebsite")
+
+  const confirmedApprovedRequestRef = useRef<string | null>(null)
+  useEffect(() => {
+    const pubkey = credentialsRequest?.pubkey
+    if (!approved || !pubkey || confirmedApprovedRequestRef.current === pubkey) return
+    if (!activePassport || !queryResults || !allCriteriaPassed) return
+    // Dev mode allows an untrusted origin, but the website can't be told about the approval until
+    // the channel to it is up, which is when the trust result arrives
+    if (!isDomainVerified && !(credentialsRequest.devMode && domainTrust)) return
+    // A website that could not be verified is shown on the approval screen first, so its warning
+    // is seen before anything is sent
+    if (isDomainUnverified) return
+    confirmedApprovedRequestRef.current = pubkey
+    handleConfirm()
+  }, [
+    approved,
+    credentialsRequest,
+    activePassport,
+    queryResults,
+    allCriteriaPassed,
+    isDomainVerified,
+    isDomainUnverified,
+    domainTrust,
+  ])
+
+  // An approved request goes from the ID scan to proving with no approval screen in between,
+  // unless it can't start by itself
+  const [hasStartedProving, setHasStartedProving] = useState(false)
+  const [approvedStartGaveUp, setApprovedStartGaveUp] = useState(false)
+  useEffect(() => {
+    if (isLoading || isComplete || showFaceMatch) setHasStartedProving(true)
+  }, [isLoading, isComplete, showFaceMatch])
+  useEffect(() => {
+    if (!approved || hasStartedProving) return
+    const timeout = setTimeout(() => setApprovedStartGaveUp(true), 15000)
+    return () => clearTimeout(timeout)
+  }, [approved, hasStartedProving])
+  const isStartingApprovedRequest =
+    approved &&
+    !isDomainUnverified &&
+    allCriteriaPassed &&
+    !hasStartedProving &&
+    !approvedStartGaveUp
 
   // The request can't be satisfied, so no proof will run; report a failure. The criteria default
   // to passed until results load, so this can't fire before they are known.
   useEffect(() => {
     const pubkey = credentialsRequest?.pubkey
     if (!pubkey || allCriteriaPassed) return
+    if (unapprovedRequestRef.current !== pubkey) {
+      unapprovedRequestRef.current = pubkey
+      reportEvent(
+        "request_blocked",
+        { ...requestEventProps(), reason: RequestBlockedReason.CriteriaNotMet },
+        pubkey,
+      )
+    }
     reportFinalActivity(pubkey, {
       status: "failed",
       errorCode: DisclosureProofErrors.CriteriaNotMet,
     })
   }, [allCriteriaPassed, credentialsRequest])
 
-  const handleFaceMatchComplete = async (
-    dg2Faceprint: Faceprint,
-    cosineAvgSimilarity: CosineScore,
-    cosineThreshold: CosineScore,
-    metrics: FaceMatchMetrics,
-  ) => {
+  const requestedFaceMatchMode = (): FacematchMode =>
+    credentialsRequest?.query?.facematch?.mode ?? "strict"
+
+  // A camera-read ID proves with its strict face scan attestation, which the verifier takes for
+  // 30 days. Once it is older, a strict face scan renews it before the request is proven.
+  const renewsAttestedIdRef = useRef(false)
+
+  const attestedIdNeedsRenewal = async (): Promise<boolean> => {
+    if (!activePassport || !isChiplessPassport(activePassport)) return false
     try {
-      const faceMatchTiming = faceMatchTimerRef.current?.end()
-      // Destructured only to exclude it: the event name already says whether the run completed
-      const { completed: _completed, ...metricProps } = metrics
-      reportEvent(
-        "face_match_completed",
-        {
-          ...metricProps,
-          matched: cosineAvgSimilarity >= cosineThreshold,
-        },
-        credentialsRequest?.pubkey,
-        { operationTiming: faceMatchTiming },
+      const facematch = new FaceMatchService({
+        storage: new DiskStorageService(),
+        appAttest: AppAttest,
+      })
+      const stored = await facematch.getStoredAttestation(
+        getPassportUniqueId(activePassport),
+        FaceMatchMode.strict,
+        ATTESTED_ID_ATTESTATION_RENEWAL_AGE_MS,
       )
+      return !stored
+    } catch {
+      return true
+    }
+  }
 
-      const attestationStartedAtMs = Date.now()
+  // Strict when it renews a camera-read ID's attestation, whatever the request asks
+  const faceScanMode = (): FacematchMode =>
+    renewsAttestedIdRef.current ? "strict" : requestedFaceMatchMode()
 
-      const storage = new DiskStorageService()
-      const facematch = new FaceMatchService({ storage, appAttest: AppAttest })
-
-      if (!(await facematch.isSupported())) {
-        console.warn("App Attest is not supported!")
-        return
-      }
-
-      const passportUniqueId = getPassportUniqueId(activePassport!)
-      console.log(`passportUniqueId: ${passportUniqueId}`)
-      // Get existing SE keyId for a given passportUniqueId or generate a new one
-      const keyId = await facematch.getExistingOrGenerateNewKeyId(passportUniqueId)
-      console.log(`keyId: ${keyId}`)
-
-      const dg2 = activePassport?.dataGroups.find((dg) => dg.groupNumber === 2)
-      if (!dg2 || !dg2.hash) throw new Error("Error getting DG2 hash from passport")
-      const dg2HashNormalized = new Uint8Array(dg2.hash)
-
-      // Get existing key attestation or generate a new one
-      let attestation = await facematch.getExistingKeyAttestation(
-        keyId,
-        credentialsRequest?.query?.facematch?.mode === "regular"
-          ? FaceMatchMode.regular
-          : FaceMatchMode.strict,
-      )
-      const attestationCached = !!attestation
-      if (!attestation) {
-        console.log(`Generating new key attestation for keyId ${keyId}`)
-
-        const appVersion = getVersion()
-
-        attestation = await facematch.generateKeyAttestationWithClientData(
-          keyId,
-          appVersion,
-          dg2HashNormalized, // DG2 hash normalized (reference image hash)
-          dg2Faceprint,
-          cosineAvgSimilarity, // cosineAvgSimilarity: e.g. 0.87321021 * 1e8
-          cosineThreshold, // cosineThreshold: e.g. 0.5 * 1e8
-          credentialsRequest?.query?.facematch?.mode === "regular"
-            ? FaceMatchMode.regular
-            : FaceMatchMode.strict,
-        )
-
-        console.log(`New key attestation generated for keyId ${keyId}`)
-        console.log(JSON.stringify(attestation.toJSON(), null, 2))
-      } else {
-        console.log(`Found existing key attestation for keyId ${keyId}`)
-        console.log(JSON.stringify(attestation.toJSON(), null, 2))
-      }
-
-      const attestationDurationMs = Date.now() - attestationStartedAtMs
-
-      const attestationMetadata =
-        Platform.OS === "android" ? await extractAndroidAttestationMetadata(attestation) : undefined
-
-      reportEvent(
-        "attestation_generated",
-        {
-          duration_ms: attestationDurationMs,
-          cached: attestationCached,
-          security_level: attestationMetadata?.credentialMetadata?.attestationSecurityLevel?.name,
-        },
-        credentialsRequest?.pubkey,
-      )
+  const handleFaceMatchComplete = async (scan: FaceScan) => {
+    try {
+      const subject = faceSubjectFromPassport(activePassport!)
+      const scanMode = faceScanMode()
+      const attestation = await attestFaceScan({
+        subject,
+        scan,
+        mode: scanMode,
+        requestId: credentialsRequest?.pubkey,
+      })
+      // A strict scan that renewed the ID also stands for a regular face match the request asks
+      const requestedMode = queryResults?.facematch ? requestedFaceMatchMode() : null
+      const forRequest =
+        requestedMode && requestedMode !== scanMode
+          ? await attestFaceScan({
+              subject,
+              scan,
+              mode: requestedMode,
+              requestId: credentialsRequest?.pubkey,
+            })
+          : attestation
+      renewsAttestedIdRef.current = false
 
       // Cache the attestation for retries (in case base proofs are still generating)
-      facematchAttestationRef.current = attestation
+      facematchAttestationRef.current = forRequest
 
       setShowFaceMatch(false)
-      handleAccept(false, attestation)
+      handleAccept(false, forRequest)
     } catch (error) {
-      if (error instanceof FaceMatchError) {
-        await reportError(error, null, activePassport)
-      } else {
-        await reportError(
-          new FaceMatchError(
-            `Failed to handle face match complete: ${msgFromError(error)}`,
-            "FACEMATCH_ERROR",
-            {
-              error,
-            },
-          ),
-          null,
-          activePassport,
-        )
-      }
+      // Typed with its code, like the onboarding face scan
+      const reportedError =
+        error instanceof FaceMatchError
+          ? new ZKPassportError(error.message, error.code, undefined, error.context)
+          : (error as Error)
+      await reportError(reportedError, null, activePassport)
+      // Close the scan overlay and give the slider back so the user can retry
+      setShowFaceMatch(false)
+      actionsRef.current?.resetSlider()
     }
   }
 
@@ -1240,7 +1305,39 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
     scrollViewRef.current?.scrollToEnd({ animated: true })
   }, [])
 
-  const onShowFaceMatch = async () => {
+  const getStoredAttestationForRequest = async (facematch: FaceMatchService) => {
+    if (!activePassport) return null
+    return await facematch.getStoredAttestation(
+      getPassportUniqueId(activePassport),
+      FaceMatchMode[requestedFaceMatchMode()],
+    )
+  }
+
+  // Start the model download while the user reads the request, unless a stored
+  // attestation will skip the face scan. The request object is rebuilt each render.
+  const wantsFaceMatch = !!credentialsRequest?.query?.facematch
+  const activePassportId = activePassport ? getPassportUniqueId(activePassport) : null
+  useEffect(() => {
+    if (!allCriteriaPassed || !activePassport) return
+    if (!wantsFaceMatch) {
+      // A camera-read ID whose attestation needs renewing will scan the face too
+      attestedIdNeedsRenewal().then((renew) => {
+        if (renew) prefetchFaceMatchModels()
+      })
+      return
+    }
+    const facematch = new FaceMatchService({
+      storage: new DiskStorageService(),
+      appAttest: AppAttest,
+    })
+    getStoredAttestationForRequest(facematch)
+      .catch(() => null)
+      .then((stored) => {
+        if (!stored) prefetchFaceMatchModels()
+      })
+  }, [wantsFaceMatch, allCriteriaPassed, activePassportId])
+
+  const startFaceMatch = async () => {
     const storage = new DiskStorageService()
     const facematch = new FaceMatchService({ storage, appAttest: AppAttest })
 
@@ -1251,8 +1348,39 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
         null,
         activePassport,
       )
+      actionsRef.current?.resetSlider()
       return
     }
+
+    // The attestation is the only scan output proving uses, so a valid stored
+    // one lets us skip the face scan entirely, unless the ID's own one needs renewing
+    let storedAttestation: AttestationContainer | null = null
+    const attestationReadStartedAtMs = Date.now()
+    try {
+      if (!renewsAttestedIdRef.current) {
+        storedAttestation = await getStoredAttestationForRequest(facematch)
+      }
+    } catch (error) {
+      console.warn(`Failed reading stored facematch attestation: ${msgFromError(error)}`)
+    }
+
+    if (storedAttestation) {
+      const attestationReadDurationMs = Date.now() - attestationReadStartedAtMs
+      console.log("Using stored facematch attestation, skipping the face scan")
+      // The face scan normally stands in for device auth; when we skip it,
+      // the auth setting must still be honored
+      if (settings.requireAuthForVerification && !(await confirmWithBiometrics())) return
+      reportAttestationGenerated(
+        storedAttestation,
+        attestationReadDurationMs,
+        true,
+        credentialsRequest?.pubkey,
+      )
+      facematchAttestationRef.current = storedAttestation
+      handleAccept(false, storedAttestation)
+      return
+    }
+
     setShowFaceMatch(true)
   }
 
@@ -1265,171 +1393,183 @@ const AccessRequestView = ({ onClose, credentialsRequest, passport }: AccessRequ
       />
       {showFaceMatch && activePassport && (
         <FaceMatch
+          referencePhoto={activePassport.originalPhoto}
           passport={activePassport}
           onComplete={handleFaceMatchComplete}
-          onCancel={(metrics) => {
-            // In case of early exit, end face match timing
-            const faceMatchTiming = faceMatchTimerRef.current?.end()
-
-            // Destructured only to exclude it: the event name already says whether the run completed
-            const { completed: _completed, ...metricProps } = metrics
-            reportEvent("face_match_cancelled", { ...metricProps }, credentialsRequest?.pubkey, {
-              operationTiming: faceMatchTiming,
-            })
-
+          onCancel={() => {
+            renewsAttestedIdRef.current = false
             setShowFaceMatch(false)
             // Reset slider active state to restore scroll functionality
             setIsSliderActive(false)
           }}
-          mode={credentialsRequest?.query?.facematch?.mode}
-          faceMatchTimer={faceMatchTimerRef.current}
+          mode={faceScanMode()}
+          requestId={credentialsRequest?.pubkey}
         />
       )}
       {(!showFaceMatch || !activePassport) && (
         <View style={styles.fullScreenContainer}>
           <StatusBar barStyle="light-content" backgroundColor="#0D1742" />
           <View style={styles.newGradientBackground}>
-            {isLoading || isComplete ? (
+            {isLoading || isComplete || isStartingApprovedRequest ? (
               <View style={styles.loadingOverlayContainer}>
                 <LoadingOverlay
-                  isLoading={isLoading}
+                  isLoading={isLoading || isStartingApprovedRequest}
                   isComplete={isComplete}
                   progress={isComplete ? 100 : progress}
+                  downloadProgress={srsDownloadProgress}
+                  onRestartDownload={restartSrsDownload}
                   loadingText={loadingText}
                   onComplete={handleComplete}
                   returnDeepLink={credentialsRequest?.returnDeepLink}
-                  returnAppName={credentialsRequest?.service?.name}
+                  serviceName={credentialsRequest?.service?.name}
                 />
               </View>
             ) : (
               <>
-                <ScrollView
-                  ref={scrollViewRef}
-                  style={styles.scrollView}
-                  contentContainerStyle={[
-                    styles.scrollViewContent,
-                    {
-                      paddingBottom: safeAreaInsets.bottom + 24,
-                      paddingTop: safeAreaInsets.top,
-                    },
-                  ]}
-                  showsVerticalScrollIndicator={false}
-                  onScroll={handleScroll}
-                  scrollEventThrottle={16}
-                  scrollEnabled={!isSliderActive}
-                  onLayout={handleScrollViewLayout}
-                  onContentSizeChange={handleContentSizeChange}
-                >
-                  <>
-                    <View style={styles.headerContainer}>
-                      {/* Header */}
-                      <AccessRequestHeader
-                        purpose={credentialsRequest?.service?.purpose || ""}
-                        websiteName={credentialsRequest?.service?.name || ""}
-                        websiteLogo={credentialsRequest?.service?.logo}
-                        websiteDomain={credentialsRequest?.domain || ""}
-                        isTrustedDomain={isDomainVerified && !credentialsRequest?.devMode}
-                        isDevMode={!!credentialsRequest?.devMode}
-                        onBack={handleCancel}
-                      />
-                    </View>
-
-                    {/* Divider */}
-                    <View style={styles.divider} />
-
-                    {/* ID Selected Card - only show if multiple passports */}
-                    <IDSelectedCard
-                      passport={activePassport!}
-                      passports={passports}
-                      onSelect={handlePassportSelect}
-                    />
-
-                    {/* Privacy Link */}
-                    <TouchableOpacity
-                      style={styles.privacyLink}
-                      onPress={() => setShowPrivacyModal(true)}
-                    >
-                      <LinearGrad
-                        text={t("accessRequest.privacyLinkText")}
-                        colors={["#F2DCB0", "#F6D38F"]}
-                        // containerStyle={styles.privacyLinkText}
-                        textStyle={styles.privacyLinkText}
-                      />
-                    </TouchableOpacity>
-
-                    <View style={styles.divider} />
-
-                    {/* Verification Criteria */}
-                    <VerificationCriteriaList items={criteriaItems} />
-
-                    {/* Unable to Continue Message */}
-                    {!allCriteriaPassed && (
-                      <View style={styles.unableToContinueContainer}>
-                        <UnableToContinue />
-                      </View>
-                    )}
-
-                    <AccessRequestActions
-                      ref={actionsRef}
-                      onConfirm={() => {
-                        if ((isDomainVerified || credentialsRequest?.devMode) && activePassport) {
-                          // Show FaceMatch if requested
-                          if (queryResults?.facematch) {
-                            onShowFaceMatch()
-                            // Start face match timing
-                            faceMatchTimerRef.current = createOperationTimer("face_match")
-                          } else handleAccept(false)
-                        } else {
-                          handleDomainNotVerified()
-                        }
-                      }}
-                      onCancel={handleCancel}
-                      confirmText={t("continue")}
-                      isDomainVerified={isDomainVerified || !!credentialsRequest?.devMode}
-                      domainVerifying={domainVerifying}
-                      isLoading={!activePassport}
-                      canContinue={meetsAllCriteria()}
-                      onSlideStart={() => setIsSliderActive(true)}
-                      onSlideEnd={() => setIsSliderActive(false)}
-                    />
-                  </>
-                </ScrollView>
-
-                {/* Scroll Down Indicator - fixed at bottom, animates in/out */}
-                <Animated.View
-                  style={[
-                    styles.scrollIndicator,
-                    {
-                      transform: [
-                        {
-                          translateY: scrollIndicatorAnim.interpolate({
-                            inputRange: [0, 1],
-                            outputRange: [90, 0],
-                          }),
-                        },
-                      ],
-                    },
-                  ]}
-                  pointerEvents={isScrolledToBottom ? "none" : "auto"}
-                >
-                  <LinearGradient
-                    colors={["#142262", "#1422627B", "#14226200"]}
-                    start={{ x: 0, y: 1 }}
-                    end={{ x: 0, y: 0 }}
-                    style={styles.scrollIndicatorContent}
+                <View style={styles.scrollArea}>
+                  <ScrollView
+                    ref={scrollViewRef}
+                    style={styles.scrollView}
+                    contentContainerStyle={[
+                      styles.scrollViewContent,
+                      { paddingTop: safeAreaInsets.top },
+                    ]}
+                    showsVerticalScrollIndicator={false}
+                    onScroll={handleScroll}
+                    scrollEventThrottle={16}
+                    scrollEnabled={!isSliderActive}
+                    onLayout={handleScrollViewLayout}
+                    onContentSizeChange={handleContentSizeChange}
                   >
-                    <TouchableOpacity onPress={scrollToBottom}>
-                      <LinearGradient
-                        colors={["#F2DCB0", "#F6D38F"]}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 0, y: 1 }}
-                        style={styles.scrollIndicatorIcon}
+                    <>
+                      <View style={styles.headerContainer}>
+                        {/* Header */}
+                        <AccessRequestHeader
+                          purpose={credentialsRequest?.service?.purpose || ""}
+                          websiteName={credentialsRequest?.service?.name || ""}
+                          websiteLogo={credentialsRequest?.service?.logo}
+                          websiteDomain={credentialsRequest?.domain || ""}
+                          isTrustedDomain={isDomainVerified}
+                          isDevMode={!!credentialsRequest?.devMode}
+                          untrustedOrigin={untrustedOrigin}
+                          isUnverifiedDomain={isDomainUnverified}
+                          onBack={handleCancel}
+                        />
+                      </View>
+
+                      {/* Divider */}
+                      <View style={styles.divider} />
+
+                      <IDSelectedCard
+                        passport={activePassport!}
+                        passports={passports}
+                        onSelect={handlePassportSelect}
+                        isAccepted={(p) =>
+                          isPassportAccepted(
+                            p,
+                            credentialsRequest?.allowedVerificationMethods,
+                            credentialsRequest?.query,
+                            {
+                              mode: credentialsRequest?.mode,
+                              uniqueIdentifierType: credentialsRequest?.uniqueIdentifierType,
+                              sdkVersion: credentialsRequest?.sdkVersion,
+                            },
+                          )
+                        }
+                      />
+
+                      {isChiplessPassport(activePassport!) && (
+                        // The service learns how the ID was verified, which also tells it the phone's OS
+                        <Text style={styles.verificationNote}>
+                          {t(
+                            getVerificationMethodForPassport(activePassport!) ===
+                              VerificationMethod.ATTESTED_CAPTURE_ANDROID
+                              ? "accessRequest.cameraReadAndroid"
+                              : "accessRequest.cameraReadIos",
+                            { recipient: recipientName },
+                          )}
+                        </Text>
+                      )}
+
+                      <View style={styles.requestedInfo}>
+                        {!allCriteriaPassed && <UnableToContinue />}
+
+                        <RequestedInfo items={requestedItems} recipient={recipientName} />
+                      </View>
+
+                      {/* Privacy Link */}
+                      <TouchableOpacity
+                        style={styles.privacyLink}
+                        onPress={() => setShowPrivacyModal(true)}
                       >
-                        <ArrowDown size={24} color="#000000" />
-                      </LinearGradient>
-                    </TouchableOpacity>
-                  </LinearGradient>
-                </Animated.View>
+                        <LinearGrad
+                          text={t("accessRequest.privacyLinkText")}
+                          colors={["#F2DCB0", "#F6D38F"]}
+                          textStyle={styles.privacyLinkText}
+                        />
+                      </TouchableOpacity>
+                    </>
+                  </ScrollView>
+
+                  {/* Keeps scrolled content from showing through the status bar */}
+                  <View
+                    style={[styles.statusBarCover, { height: safeAreaInsets.top }]}
+                    pointerEvents="none"
+                  />
+
+                  {/* Scroll Down Indicator - fixed at bottom, animates in/out */}
+                  <Animated.View
+                    style={[
+                      styles.scrollIndicator,
+                      {
+                        transform: [
+                          {
+                            translateY: scrollIndicatorAnim.interpolate({
+                              inputRange: [0, 1],
+                              outputRange: [90, 0],
+                            }),
+                          },
+                        ],
+                      },
+                    ]}
+                    pointerEvents={isScrolledToBottom ? "none" : "auto"}
+                  >
+                    <LinearGradient
+                      colors={["#142262", "#1422627B", "#14226200"]}
+                      start={{ x: 0, y: 1 }}
+                      end={{ x: 0, y: 0 }}
+                      style={styles.scrollIndicatorContent}
+                    >
+                      <TouchableOpacity onPress={scrollToBottom}>
+                        <LinearGradient
+                          colors={["#F2DCB0", "#F6D38F"]}
+                          start={{ x: 0, y: 0 }}
+                          end={{ x: 0, y: 1 }}
+                          style={styles.scrollIndicatorIcon}
+                        >
+                          <ArrowDown size={24} color="#000000" />
+                        </LinearGradient>
+                      </TouchableOpacity>
+                    </LinearGradient>
+                  </Animated.View>
+                </View>
+
+                <View style={[styles.footer, { paddingBottom: safeAreaInsets.bottom + 8 }]}>
+                  <AccessRequestActions
+                    ref={actionsRef}
+                    onConfirm={handleConfirm}
+                    onCancel={handleCancel}
+                    confirmText={t("continue")}
+                    isDomainVerified={
+                      isDomainVerified || isDomainUnverified || !!credentialsRequest?.devMode
+                    }
+                    domainVerifying={domainVerifying}
+                    isLoading={!activePassport}
+                    canContinue={allCriteriaPassed}
+                    onSlideStart={() => setIsSliderActive(true)}
+                    onSlideEnd={() => setIsSliderActive(false)}
+                  />
+                </View>
               </>
             )}
           </View>
@@ -1456,41 +1596,50 @@ const styles = StyleSheet.create({
   },
   headerContainer: {
     backgroundColor: "#0D1742",
-    marginBottom: 32,
+    marginBottom: 20,
   },
-  gradientBackground: {
+  scrollArea: {
     flex: 1,
-    width: "100%",
-    height: "100%",
   },
   scrollView: {
     flex: 1,
   },
   scrollViewContent: {
-    paddingTop: Platform.OS === "ios" ? 30 : 70,
     paddingHorizontal: 24,
-    paddingBottom: 24, // Increased to account for sticky buttons
-    minHeight: Dimensions.get("window").height - 50, // subtract for SafeAreaView padding
+    paddingBottom: 16,
+  },
+  footer: {
+    paddingHorizontal: 8,
+    backgroundColor: "#0D1742",
   },
   loadingOverlayContainer: {
     flex: 1,
     width: "100%",
     justifyContent: "center",
   },
-  container: {
-    borderRadius: 30,
-    paddingTop: 30,
-    paddingHorizontal: 30,
-    width: width,
-    height: "100%",
-    backgroundColor: "transparent",
+  statusBarCover: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: "#0D1742",
   },
-  unableToContinueContainer: {
-    marginBottom: 32,
+  verificationNote: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: "#C9CEE6",
+    textAlign: "center",
+    paddingTop: 12,
+    paddingHorizontal: 8,
+  },
+  requestedInfo: {
+    gap: 28,
+    paddingTop: 12,
+    paddingBottom: 32,
   },
   privacyLink: {
     alignSelf: "center",
-    paddingBottom: 32,
+    paddingBottom: 24,
   },
   privacyLinkText: {
     fontSize: 14,
@@ -1513,12 +1662,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 32,
     justifyContent: "center",
-  },
-  scrollIndicatorText: {
-    fontSize: 18,
-    fontWeight: "600",
-    color: "#F6D38F",
-    marginBottom: 0,
   },
   scrollIndicatorIcon: {
     borderRadius: 9999,

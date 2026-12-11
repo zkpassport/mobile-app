@@ -102,3 +102,4 @@
 "Connection lost. Keep your device still and close to the ID." = "Connection lost. Keep your device still and close to the ID.";
 "Reconnecting... (%d/%d)" = "Reconnecting... (%d/%d)";
 "Reconnected! Continuing scan..." = "Reconnected! Continuing scan..."; 
+"Continuing the scan. Hold your phone against your ID." = "Continuing the scan. Hold your phone against your ID.";

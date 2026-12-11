@@ -3,26 +3,31 @@ import {
   PassportViewModel,
   CircuitManifest,
   PackagedCertificate,
+  PackagedCertificatesFile,
   getDSCCircuitInputs,
   isCscaSupported,
   getCertificateLeafHash,
   ProofResult,
   getCscaForPassportAsync,
+  isIDSupported,
 } from "@zkpassport/utils"
-import { RegistryClient } from "@zkpassport/registry"
+import type { RegistryClient } from "@zkpassport/registry"
 import { getDSCCircuit } from "@/lib/circuit-matcher"
 import { setupCircuit, generateProof } from "@/lib/noir"
 import { needsLowMemoryProver } from "@/lib"
-import { CircuitError, CircuitErrorSubType } from "@/types/Error"
+import { CircuitError, CircuitErrorSubType, ZKPassportError } from "@/types/Error"
 import {
   ProofGenerationParams,
-  CSCVerificationResult,
   DSCErrors,
   onProgressEvents,
   ProofNames,
   ProofIndex,
 } from "@/types/ProofService"
-import { createMissingCscaError, createUnsupportedPassportError } from "@/lib/errorUtils"
+import {
+  createMissingCscaError,
+  createUnsupportedPassportError,
+  UnsupportedPassportEnum,
+} from "@/lib/errorUtils"
 
 export class DSCProofService {
   private static instance: DSCProofService
@@ -39,17 +44,13 @@ export class DSCProofService {
   /**
    * Wrapper with error handling for the setupCircuit function
    */
-  private async setupDSCCircuit(
-    circuit: PackagedCircuit,
-    forceLowMemoryProver: boolean,
-  ): Promise<string> {
+  private async setupDSCCircuit(circuit: PackagedCircuit): Promise<string> {
     try {
-      const circuitId = await setupCircuit(
-        circuit,
-        needsLowMemoryProver(circuit.size) || forceLowMemoryProver,
-      )
+      const circuitId = await setupCircuit(circuit, needsLowMemoryProver(circuit.size))
       return circuitId as any
     } catch (error) {
+      // An error that already says what went wrong keeps its own type.
+      if (error instanceof ZKPassportError) throw error
       throw new CircuitError(
         CircuitErrorSubType.ProofGenerationFailed,
         DSCErrors.CircuitSetupFailed,
@@ -66,14 +67,8 @@ export class DSCProofService {
    */
   public async verifyAndGetCSC(
     passport: PassportViewModel,
-    chainId: number,
-  ): Promise<CSCVerificationResult> {
-    const registryClient = new RegistryClient({
-      chainId,
-    })
-    const packagedCerts = await registryClient.getCertificates(undefined, {
-      validate: false,
-    })
+    packagedCerts: PackagedCertificatesFile,
+  ): Promise<PackagedCertificate> {
     const csc = await getCscaForPassportAsync(
       passport.sod.certificate,
       packagedCerts.certificates as PackagedCertificate[],
@@ -83,13 +78,12 @@ export class DSCProofService {
       throw error
     }
 
-    const isSupported = isCscaSupported(csc)
-    if (!isSupported) {
+    if (!isCscaSupported(csc)) {
       const error = createUnsupportedPassportError(DSCErrors.CSCNotSupported)
       throw error
     }
 
-    return { csc, isSupported, packagedCerts }
+    return csc
   }
 
   private async safeGetDSCCircuitInputs(
@@ -118,9 +112,10 @@ export class DSCProofService {
   public async safeGetDSCCircuit(
     passport: PassportViewModel,
     circuitManifest: CircuitManifest,
-    chainId: number,
+    packagedCerts: PackagedCertificatesFile,
+    registryClient: RegistryClient,
   ): Promise<PackagedCircuit> {
-    return getDSCCircuit(passport, circuitManifest, chainId)
+    return getDSCCircuit(passport, circuitManifest, packagedCerts, registryClient)
   }
 
   /**
@@ -129,10 +124,10 @@ export class DSCProofService {
   public async prepareDSCCircuitInputs(
     passport: PassportViewModel,
     salt: string,
-    chainId: number,
+    packagedCerts: PackagedCertificatesFile,
   ): Promise<any> {
     // Verify CSC
-    const { csc, packagedCerts } = await this.verifyAndGetCSC(passport, chainId)
+    const csc = await this.verifyAndGetCSC(passport, packagedCerts)
 
     // Get CSC leaf hash
     const cscaLeaf = await getCertificateLeafHash(csc)
@@ -179,19 +174,34 @@ export class DSCProofService {
       passport,
       salt,
       circuitManifest,
-      forceLowMemoryProver = false,
       onProgress,
       checkRAM,
       updateSettings,
-      devMode,
+      registryClient,
     } = params
 
+    // Checked locally first so an unsupported ID doesn't trigger the certificates download
+    if (!isIDSupported(passport)) {
+      throw createUnsupportedPassportError(
+        UnsupportedPassportEnum.NOT_SUPPORTED,
+        undefined,
+        "Generating DSC proof for unsupported ID",
+      )
+    }
+
+    // Downloaded once here and reused by every step below
+    const packagedCerts = await registryClient.getCertificates(undefined, { validate: false })
+
     // Get DSC circuit
-    const chainId = devMode ? 11155111 : 1
-    const dscDataCircuit = await this.safeGetDSCCircuit(passport, circuitManifest, chainId)
+    const dscDataCircuit = await this.safeGetDSCCircuit(
+      passport,
+      circuitManifest,
+      packagedCerts,
+      registryClient,
+    )
 
     // Prepare circuit inputs
-    const dscDataCircuitInputs = await this.prepareDSCCircuitInputs(passport, salt, chainId)
+    const dscDataCircuitInputs = await this.prepareDSCCircuitInputs(passport, salt, packagedCerts)
 
     // Update progress
     if (updateSettings) {
@@ -228,7 +238,7 @@ export class DSCProofService {
       }
     }
 
-    const dscCircuitId = await this.setupDSCCircuit(dscDataCircuit, forceLowMemoryProver)
+    const dscCircuitId = await this.setupDSCCircuit(dscDataCircuit)
 
     const proofResult = await this.generateProof(
       dscDataCircuitInputs,

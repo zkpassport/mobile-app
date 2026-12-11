@@ -1,6 +1,18 @@
 import { NativeModules, Platform } from "react-native"
 import { Circuit, PackagedCircuit, Parameter, ParameterType } from "@zkpassport/utils"
 import { base64ToHex } from "./index"
+import { CDN_URL } from "./constants"
+import {
+  DownloadProgress,
+  ensureRemoteFile,
+  isRemoteFileOnDisk,
+  RemoteFile,
+  RemoteFileError,
+  remoteFilePath,
+  restartDownload,
+} from "./remoteFile"
+import { reportEvent } from "@/services/EventReportingService"
+import { ErrorType, ZKPassportError } from "@/types/Error"
 const { NoirModule: Noir } = NativeModules
 
 // Proof queue in memory to avoid concurrent proof generation
@@ -18,18 +30,64 @@ const enqueueProof = <T,>(task: () => Promise<T>): Promise<T> => {
   return run
 }
 
-/**
- * Load the SRS from the resources into the internal storage
- * so it can be used for proof generation and verification
- * Only needed for Android.
- * This assumes the SRS is in the /android/app/src/main/res/raw folder
- * otherwise it does nothing and the SRS will be downloaded on the fly
- * from Aztec's server
- */
-export async function prepareSrs() {
-  // Only needed for Android
-  if (Platform.OS === "android") {
-    await Noir.prepareSrs()
+// The prover loads one SRS per process, so download the largest size each platform
+// proves on device (the Android face-match circuits need 2^21).
+const SRS_CIRCUIT_SIZE = Platform.OS === "android" ? 2 ** 21 : 2 ** 20
+// 64 bytes per point, one point per gate plus one.
+const SRS_BYTES = (SRS_CIRCUIT_SIZE + 1) * 64
+
+// The file on the CDN starts with an 8-byte header before the points; the range skips it.
+const SRS_HEADER_BYTES = 8
+
+// The ".dat" name makes the prover read the file as raw points.
+const SRS_FILE: RemoteFile = {
+  url: `${CDN_URL}/srs/21.srs`,
+  fileName: "srs.dat",
+  bytes: SRS_BYTES,
+  headers: { Range: `bytes=${SRS_HEADER_BYTES}-${SRS_HEADER_BYTES + SRS_BYTES - 1}` },
+}
+
+// The prover keeps the SRS in memory for the rest of the app's life, so it reads the file once
+let proverHasSrs = false
+
+/** Starts the download early so the first proof has less to wait for. Errors surface when a proof needs it. */
+export function prefetchSrs(): void {
+  ensureRemoteFile(SRS_FILE).catch((e) =>
+    console.warn("SRS prefetch failed:", e instanceof Error ? e.message : e),
+  )
+}
+
+/** Resolves once the SRS is on disk, with progress. Throws a download error. */
+export async function waitForSrsDownload(onProgress: DownloadProgress): Promise<void> {
+  if (proverHasSrs) return
+  // A download sends no progress until its first bytes arrive, so start from zero
+  onProgress((await isRemoteFileOnDisk(SRS_FILE)) ? 1 : 0)
+  await ensureSrs(onProgress)
+}
+
+export function restartSrsDownload(): void {
+  restartDownload(SRS_FILE)
+}
+
+// Callers that wait on the same download get the same error, so it is reported once
+const reportedDownloadFailures = new WeakSet<RemoteFileError>()
+
+async function ensureSrs(onProgress?: DownloadProgress): Promise<string> {
+  const startedAt = Date.now()
+  try {
+    return await ensureRemoteFile(SRS_FILE, onProgress)
+  } catch (error) {
+    if (!(error instanceof RemoteFileError)) throw error
+    if (!reportedDownloadFailures.has(error)) {
+      reportedDownloadFailures.add(error)
+      reportEvent("srs_download_failed", {
+        reason: error.code,
+        duration_ms: Date.now() - startedAt,
+      })
+    }
+    // Being offline or out of storage is not a broken circuit. Reporting it as one makes
+    // the app retry the whole proof and throw away the base proofs it had already made.
+    throw new ZKPassportError(error.message, ErrorType.DOWNLOAD_ERROR, error.code)
   }
 }
 
@@ -41,6 +99,7 @@ export async function prepareSrs() {
  * @returns The ID of the circuit
  */
 export async function setupCircuit(circuit: PackagedCircuit, lowMemoryMode: boolean = false) {
+  const srsPath = proverHasSrs ? remoteFilePath(SRS_FILE) : await ensureSrs()
   const { circuitId } = await enqueueProof<{ circuitId: string }>(() =>
     Noir.setupCircuit(
       JSON.stringify(circuit),
@@ -49,8 +108,11 @@ export async function setupCircuit(circuit: PackagedCircuit, lowMemoryMode: bool
       // gate count computation by bb gates is not correct
       Math.max(500000, circuit.size ?? 1000000),
       lowMemoryMode,
+      srsPath,
+      SRS_CIRCUIT_SIZE,
     ),
   )
+  proverHasSrs = true
   return circuitId as string
 }
 

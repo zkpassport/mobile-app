@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key>
+  <string>ZKPassport</string>
+  <key>UILaunchScreen</key>
+  <dict/>
+  <key>UISupportedInterfaceOrientations</key>
+  <array>
+    <string>UIInterfaceOrientationPortrait</string>
+  </array>
+  <key>NFCReaderUsageDescription</key>
+  <string>ZKPassport reads the NFC chip in your passport to verify it.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>ZKPassport scans the machine-readable zone of your passport.</string>
+  <key>NSAppClip</key>
+  <dict>
+    <key>NSAppClipRequestEphemeralUserNotification</key>
+    <false/>
+    <key>NSAppClipRequestLocationConfirmation</key>
+    <false/>
+  </dict>
+  <key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
+  <array>
+    <string>A0000002471001</string>
+    <string>A0000002472001</string>
+    <string>A0000002472002</string>
+    <string>A0000002472003</string>
+    <string>00000000000000</string>
+    <string>A0000001510000</string>
+    <string>D3921000310001010408</string>
+    <string>D3921000310001010100</string>
+    <string>00A4040C07A0000002471001</string>
+    <string>D3921000310001010401</string>
+    <string>D392F000260100000001</string>
+    <string>A0000002310100000000000000000000</string>
+    <string>A0000002310200000000000000000000</string>
+    <string>A0000002480300000000000000000000</string>
+    <string>D2760000850101</string>
+    <string>A000000151000000</string>
+    <string>A000000063504B43532D3135</string>
+    <string>D2500000024D465F564954414C45</string>
+    <string>D250000002564954414C45</string>
+    <string>D2500000044164E86C650101</string>
+  </array>
+</dict>
+</plist>

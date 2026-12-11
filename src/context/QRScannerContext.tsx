@@ -1,42 +1,113 @@
-import React, { createContext, useContext, useState, useCallback, useRef } from "react"
-import { View, StyleSheet, Alert } from "react-native"
+import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from "react"
+import { View, StyleSheet } from "react-native"
 import * as Haptics from "expo-haptics"
-import { router } from "expo-router"
-import { useTranslation } from "react-i18next"
-import type { QRCodeData } from "@zkpassport/utils"
+import { router, usePathname } from "expo-router"
+import { type AllowedVerificationMethod } from "@zkpassport/utils"
+import type { NullifierType, PassportViewModel, QRCodeData, Query } from "@zkpassport/utils"
 
 import { checkCameraPermission } from "@/lib/permissions"
 import { useSettings } from "@/context/SettingsContext"
 import { useWebSocket } from "@/context/WebSocketContext"
 import { useError } from "@/context/ErrorContext"
-import { isAccessRequestVisible, setCurrentDeepLinkTopic } from "@/lib/navigationState"
+import { setCurrentDeepLinkTopic } from "@/lib/navigationState"
 import { createWebSocketError } from "@/lib/errorUtils"
 import { WebSocketErrorSubType } from "@/types/Error"
 import QRCodeScannerView from "@/components/QRCodeScannerView"
 import EventPage, { EventPageType } from "@/components/Info/EventPage"
 import { MrzScanService } from "@/services/MrzScanService"
 import { getPassportUniqueId } from "@/lib"
-import { reportEvent } from "@/services/EventReportingService"
+import { t } from "i18next"
+import {
+  isPassportAccepted,
+  notAcceptedReason,
+  policyToRouteParam,
+  type NotAcceptedReason,
+} from "@/lib/verificationMethodPolicy"
+import { policyForService } from "@/lib/features"
+import { reportEvent, RequestBlockedReason } from "@/services/EventReportingService"
+
+export type RequestSource = "qr" | "deeplink" | "install_referrer" | "app_clip" | "clipboard"
+
+export type PendingRequest = {
+  params: QRCodeData
+  source: RequestSource
+  approved?: boolean
+}
+
+const BLOCK_PAGES = {
+  [RequestBlockedReason.NoId]: EventPageType.NO_ID,
+  [RequestBlockedReason.AllIdsExpired]: EventPageType.EXPIRED_ID,
+  [RequestBlockedReason.IdUnsupported]: EventPageType.NOT_SUPPORTED_INTENT,
+  [RequestBlockedReason.CredentialNotAccepted]: EventPageType.CREDENTIAL_NOT_ACCEPTED,
+}
+type IdBlockReason = keyof typeof BLOCK_PAGES
+
+const NOT_ACCEPTED_TEXT: Record<NotAcceptedReason, string> = {
+  none: "eventPage.description.credentialNotAcceptedNone",
+  nationality: "eventPage.description.credentialNotAcceptedNationality",
+  salted: "eventPage.description.credentialNotAcceptedSalted",
+  chipOnly: "eventPage.description.credentialNotAccepted",
+  cameraOnly: "eventPage.description.credentialNotAcceptedCameraOnly",
+  scheme: "eventPage.description.credentialNotAcceptedScheme",
+}
 
 interface QRScannerContextType {
   isShowingScanner: boolean
   openScanner: () => Promise<boolean>
   closeScanner: () => void
-  handleScannedCode: (data: QRCodeData, source?: "qr" | "deeplink") => Promise<void>
+  handleScannedCode: (
+    data: QRCodeData,
+    source?: RequestSource,
+    options?: { approved?: boolean },
+  ) => Promise<void>
   isCodeScanHandled: () => boolean
   setCodeScanHandled: (handled: boolean) => void
+  heldRequest: PendingRequest | null
+  approveHeldRequest: () => void
+  /** Lets a waiting request go, when the ID being added can't serve it */
+  dismissHeldRequest: () => void
 }
 
 const QRScannerContext = createContext<QRScannerContextType | undefined>(undefined)
 
 export function QRScannerProvider({ children }: { children: React.ReactNode }) {
   const [isShowingScanner, setIsShowingScanner] = useState(false)
-  const { t } = useTranslation()
-  const { settings, currentPassport, passports, updateSettings } = useSettings()
+  const { settings, currentPassport, passports, updateSettings, checkUnsupportedId } = useSettings()
   const { scan } = useWebSocket()
   const { reportError } = useError()
+  const pathname = usePathname()
   const codeScanHandledRef = useRef(false)
-  const [showExpiredIdPage, setShowExpiredIdPage] = useState(false)
+  const [heldRequest, setHeldRequest] = useState<PendingRequest | null>(null)
+  const [blockPage, setBlockPage] = useState<EventPageType | null>(null)
+
+  const mrzService = MrzScanService.getInstance()
+  const isExpired = (passport: PassportViewModel) => mrzService.isExpired(passport.mrz)
+  const isUsable = (passport: PassportViewModel) =>
+    !isExpired(passport) && !checkUnsupportedId(getPassportUniqueId(passport))
+  const loadedPassports = Object.values(passports)
+  const usablePassports = loadedPassports.filter(isUsable)
+
+  const findBlockedReason = (
+    allowedVerificationMethods: AllowedVerificationMethod[] | null | undefined,
+    query?: Query | null,
+    request: {
+      mode?: string | null
+      sdkVersion?: string | null
+      uniqueIdentifierType?: NullifierType | null
+    } = {},
+  ): IdBlockReason | null => {
+    if (loadedPassports.length === 0) return RequestBlockedReason.NoId
+    if (loadedPassports.every(isExpired)) return RequestBlockedReason.AllIdsExpired
+    if (usablePassports.length === 0) return RequestBlockedReason.IdUnsupported
+    if (
+      !usablePassports.some((passport) =>
+        isPassportAccepted(passport, allowedVerificationMethods, query, request),
+      )
+    ) {
+      return RequestBlockedReason.CredentialNotAccepted
+    }
+    return null
+  }
 
   const setCodeScanHandled = useCallback((handled: boolean) => {
     codeScanHandledRef.current = handled
@@ -66,41 +137,12 @@ export function QRScannerProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const handleScannedCode = useCallback(
-    async (data: QRCodeData, source: "qr" | "deeplink" = "qr") => {
-      if (!settings.passports || settings.passports.length === 0) {
-        Alert.alert(t("home.noID"), t("home.scanIDFirst"))
-        return
-      }
-
+    async (
+      data: QRCodeData,
+      source: RequestSource = "qr",
+      { approved = false }: { approved?: boolean } = {},
+    ) => {
       closeScanner()
-
-      const mrzService = MrzScanService.getInstance()
-      const loadedPassports = Object.values(passports)
-      const allIDExpired =
-        loadedPassports.length > 0 &&
-        loadedPassports.every((passport) => mrzService.isExpired(passport?.mrz ?? ""))
-      // If all IDs are expired, show the expired ID page
-      if (allIDExpired) {
-        setShowExpiredIdPage(true)
-        return
-      }
-
-      const currentIDExpired = mrzService.isExpired(currentPassport?.mrz ?? "")
-      // If the current selected ID is expired, select the first not expired ID
-      if (currentIDExpired) {
-        // Select the first ID that is not expired
-        const firstNotExpiredID = Object.values(passports).find(
-          (passport) => !mrzService.isExpired(passport?.mrz ?? ""),
-        )
-        if (firstNotExpiredID) {
-          await updateSettings({ activePassport: getPassportUniqueId(firstNotExpiredID) })
-        } else {
-          // If no ID is not expired, show the expired ID page
-          // Should never happen, but just in case
-          setShowExpiredIdPage(true)
-          return
-        }
-      }
 
       console.log("Scanned QR code:", data)
 
@@ -115,23 +157,51 @@ export function QRScannerProvider({ children }: { children: React.ReactNode }) {
         return
       }
 
-      if (isAccessRequestVisible()) {
+      // The policy less what the feature flags don't enable for this service, e.g. tier 2 for one
+      // not on the list
+      const policy = await policyForService(data.allowedVerificationMethods, data.domain)
+      if (policy !== data.allowedVerificationMethods)
+        data = { ...data, allowedVerificationMethods: policy ?? null }
+
+      const requestEventProps = {
+        entry_method: source === "qr" ? "qr_code" : source,
+        domain: data.domain,
+        service_name: data.service?.name ?? undefined,
+        field_count: data.query ? Object.keys(data.query).length : undefined,
+        mode: data.mode,
+        dev_mode: data.devMode ?? false,
+        sdk_version: data.sdkVersion ?? undefined,
+      }
+
+      const blockedReason = findBlockedReason(data.allowedVerificationMethods, data.query, {
+        mode: data.mode,
+        uniqueIdentifierType: data.uniqueIdentifierType,
+        sdkVersion: data.sdkVersion,
+      })
+      if (blockedReason) {
+        reportEvent("request_blocked", { ...requestEventProps, reason: blockedReason }, data.pubkey)
+        setHeldRequest({ params: data, source })
+        // First-time users add their ID from the onboarding home screen instead
+        if (settings.hasAddedIdBefore) setBlockPage(BLOCK_PAGES[blockedReason])
         return
       }
 
-      reportEvent(
-        "request_opened",
-        {
-          entry_method: source === "qr" ? "qr_code" : "deeplink",
-          domain: data.domain,
-          service_name: data.service?.name ?? undefined,
-          field_count: data.query ? Object.keys(data.query).length : undefined,
+      const isAccepted = (passport: PassportViewModel) =>
+        isUsable(passport) &&
+        isPassportAccepted(passport, data.allowedVerificationMethods, data.query, {
           mode: data.mode,
-          dev_mode: data.devMode ?? false,
-          sdk_version: data.sdkVersion ?? undefined,
-        },
-        data.pubkey,
-      )
+          uniqueIdentifierType: data.uniqueIdentifierType,
+          sdkVersion: data.sdkVersion,
+        })
+      const passportId =
+        currentPassport && isAccepted(currentPassport)
+          ? getPassportUniqueId(currentPassport)
+          : getPassportUniqueId(usablePassports.find(isAccepted)!)
+      if (passportId !== settings.activePassport) {
+        await updateSettings({ activePassport: passportId })
+      }
+
+      reportEvent("request_opened", requestEventProps, data.pubkey)
 
       setCurrentDeepLinkTopic(data.topic ?? null)
 
@@ -142,6 +212,7 @@ export function QRScannerProvider({ children }: { children: React.ReactNode }) {
         data.pubkey!,
         {
           bridgeUrl: data.service?.bridgeUrl,
+          devMode: data.devMode ?? false,
         },
         // Error callback
         () => router.back(),
@@ -174,8 +245,11 @@ export function QRScannerProvider({ children }: { children: React.ReactNode }) {
           uniqueIdentifierType:
             data.uniqueIdentifierType != null ? String(data.uniqueIdentifierType) : undefined,
           oprfKeyId: data.oprfKeyId ?? undefined,
-          returnDeepLink: source === "deeplink" ? (data.returnDeepLink ?? undefined) : undefined,
-          passportId: settings.activePassport, // Pass the currently selected passport ID
+          // A scanned QR code is on another device, so the browser is not waiting here
+          returnDeepLink: source === "qr" ? undefined : (data.returnDeepLink ?? undefined),
+          allowedVerificationMethods: policyToRouteParam(data.allowedVerificationMethods),
+          passportId,
+          approved: approved ? "true" : undefined,
         },
       } as const
 
@@ -185,20 +259,30 @@ export function QRScannerProvider({ children }: { children: React.ReactNode }) {
       settings,
       currentPassport,
       passports,
+      checkUnsupportedId,
       updateSettings,
       scan,
       reportError,
-      t,
       closeScanner,
-      isCodeScanHandled,
     ],
   )
 
-  const handleExpiredIdPageContinue = useCallback(() => {
-    setShowExpiredIdPage(false)
-    closeScanner()
-    router.push("/scan-passport")
-  }, [closeScanner])
+  // The ID scan flow ends with a navigation back to the home screen; opening
+  // the request earlier would put the approval screen under the scan screen
+  useEffect(() => {
+    if (
+      !heldRequest ||
+      pathname !== "/" ||
+      findBlockedReason(heldRequest.params.allowedVerificationMethods, heldRequest.params.query, {
+        mode: heldRequest.params.mode,
+        uniqueIdentifierType: heldRequest.params.uniqueIdentifierType,
+        sdkVersion: heldRequest.params.sdkVersion,
+      })
+    )
+      return
+    setHeldRequest(null)
+    handleScannedCode(heldRequest.params, heldRequest.source, { approved: heldRequest.approved })
+  }, [heldRequest, pathname, passports, settings.unsupportedIds])
 
   return (
     <QRScannerContext.Provider
@@ -209,6 +293,13 @@ export function QRScannerProvider({ children }: { children: React.ReactNode }) {
         handleScannedCode,
         isCodeScanHandled,
         setCodeScanHandled,
+        heldRequest,
+        approveHeldRequest: () =>
+          setHeldRequest((held) => (held ? { ...held, approved: true } : held)),
+        dismissHeldRequest: () => {
+          setBlockPage(null)
+          setHeldRequest(null)
+        },
       }}
     >
       {children}
@@ -230,12 +321,33 @@ export function QRScannerProvider({ children }: { children: React.ReactNode }) {
           />
         </View>
       )}
-      {showExpiredIdPage && (
+      {blockPage && (
         <View style={styles.scannerOverlay}>
           <EventPage
-            onContinue={handleExpiredIdPageContinue}
-            onSecondary={() => setShowExpiredIdPage(false)}
-            stepType={EventPageType.EXPIRED_ID}
+            stepType={blockPage}
+            descriptionOverride={
+              // Why, rather than one text for every case; the service isn't named, its origin
+              // isn't verified yet
+              blockPage === EventPageType.CREDENTIAL_NOT_ACCEPTED && heldRequest
+                ? t(
+                    NOT_ACCEPTED_TEXT[
+                      notAcceptedReason(
+                        usablePassports,
+                        heldRequest.params.allowedVerificationMethods,
+                        heldRequest.params.query,
+                      )
+                    ],
+                  )
+                : undefined
+            }
+            onContinue={() => {
+              setBlockPage(null)
+              router.push("/scan-passport")
+            }}
+            onSecondary={() => {
+              setBlockPage(null)
+              setHeldRequest(null)
+            }}
           />
         </View>
       )}

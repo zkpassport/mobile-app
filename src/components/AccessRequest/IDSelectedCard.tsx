@@ -12,12 +12,15 @@ interface IDSelectedCardProps {
   activePassportId?: string | null
   onSelect?: (id: string) => void
   privacyMode?: "standard" | "maximum"
+  /** Whether the request accepts the way an ID was verified; one it doesn't can't be chosen */
+  isAccepted?: (passport: PassportViewModel) => boolean
 }
 
 export const IDSelectedCard: React.FC<IDSelectedCardProps> = ({
   passport,
   passports,
   onSelect,
+  isAccepted,
 }) => {
   const [isOpen, setIsOpen] = useState(false)
   const { t } = useTranslation()
@@ -27,13 +30,14 @@ export const IDSelectedCard: React.FC<IDSelectedCardProps> = ({
   const renderPassportItem = (p: PassportViewModel, id: string) => {
     const mrzService = MrzScanService.getInstance()
     const isExpired = mrzService.isExpired(p.mrz)
+    const notAccepted = !isExpired && isAccepted !== undefined && !isAccepted(p)
 
     return (
       <TouchableOpacity
         key={id}
         style={styles.dropdownItem}
         onPress={() => {
-          if (isExpired) {
+          if (isExpired || notAccepted) {
             return
           }
           if (onSelect) {
@@ -41,7 +45,7 @@ export const IDSelectedCard: React.FC<IDSelectedCardProps> = ({
           }
           setIsOpen(false)
         }}
-        activeOpacity={isExpired ? 1 : 0.7}
+        activeOpacity={isExpired || notAccepted ? 1 : 0.7}
       >
         <IDCardPreview
           passport={p}
@@ -49,6 +53,7 @@ export const IDSelectedCard: React.FC<IDSelectedCardProps> = ({
           backgroundColor="#222E62"
           rounded={false}
           isExpired={isExpired}
+          tag={notAccepted ? t("IDSelectedCard.notAccepted") : undefined}
         />
       </TouchableOpacity>
     )
@@ -96,12 +101,11 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   title: {
-    fontSize: 24,
-    fontWeight: "600",
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: "700",
     color: "#F0F2FC",
-    textAlign: "center",
-    // fontFamily: "Inter",
-    marginBottom: 24,
+    marginBottom: 12,
   },
   cardWrapper: {
     position: "relative",
@@ -148,31 +152,5 @@ const styles = StyleSheet.create({
   dropdownItem: {
     borderBottomWidth: 1,
     borderBottomColor: "rgba(76, 81, 118, 0.3)",
-  },
-  infoContainer: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    marginTop: -10,
-    paddingTop: 22,
-    paddingBottom: 12,
-    paddingHorizontal: 16,
-    backgroundColor: "#343F6B",
-    borderBottomLeftRadius: 12,
-    borderBottomRightRadius: 12,
-    gap: 8,
-    zIndex: -20,
-  },
-  infoIcon: {
-    fontSize: 16,
-    color: "#FBFBFB",
-    marginTop: 2,
-  },
-  infoText: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: "400",
-    color: "#FBFBFB",
-    // fontFamily: "Inter",
-    lineHeight: 20,
   },
 })

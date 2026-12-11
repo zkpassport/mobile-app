@@ -2,21 +2,20 @@
   "expo": {
     "name": "ZKPassport",
     "slug": "zkpassport",
-    "version": "1.3.0",
+    "version": "1.6.5",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "zkpassport",
     "userInterfaceStyle": "automatic",
-    "splash": {
-      "image": "./assets/images/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#07245C"
-    },
     "ios": {
       "buildNumber": "1",
       "supportsTablet": false,
       "bundleIdentifier": "app.zkpassport.zkpassport",
-      "associatedDomains": ["applinks:zkpassport.id"],
+      "appleTeamId": "YL5MS3Z639",
+      "associatedDomains": ["applinks:zkpassport.id", "applinks:verify.zkpassport.id"],
+      "entitlements": {
+        "com.apple.security.application-groups": ["group.app.zkpassport.zkpassport"]
+      },
       "config": {
         "usesNonExemptEncryption": false
       }
@@ -43,6 +42,16 @@
               "scheme": "https",
               "host": "*.zkpassport.id",
               "pathPrefix": "/r"
+            },
+            {
+              "scheme": "https",
+              "host": "zkpassport.id",
+              "path": "/c"
+            },
+            {
+              "scheme": "https",
+              "host": "*.zkpassport.id",
+              "path": "/c"
             }
           ],
           "category": ["BROWSABLE", "DEFAULT"]
@@ -56,6 +65,7 @@
     },
     "plugins": [
       "expo-router",
+      "@bacons/apple-targets",
       [
         "expo-font",
         {
@@ -70,19 +80,31 @@
         "expo-build-properties",
         {
           "android": {
-            "compileSdkVersion": 35,
-            "targetSdkVersion": 35,
-            "buildToolsVersion": "35.0.0"
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36,
+            "buildToolsVersion": "36.0.0",
+            "extraMavenRepos": ["https://maven.regulaforensics.com/RegulaDocumentReader"]
           },
           "ios": {
-            "deploymentTarget": "15.2",
+            "deploymentTarget": "16.4",
             "useFrameworks": "dynamic"
           }
         }
       ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#07245C"
+        }
+      ],
       "expo-localization",
       "expo-secure-store",
-      "expo-video"
+      "expo-video",
+      "expo-web-browser",
+      "@regulaforensics/document-reader",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true,

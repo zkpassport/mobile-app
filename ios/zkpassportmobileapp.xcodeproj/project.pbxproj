@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 60;
+	objectVersion = 70;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -14,6 +14,8 @@
 		3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */; };
 		4DFA8DD12FE34DC08468127A /* Metropolis-SemiBold.otf in Resources */ = {isa = PBXBuildFile; fileRef = 72DDD5030B144980A695AF4F /* Metropolis-SemiBold.otf */; };
 		52304EDAE53E4E3DA3EC62B9 /* Metropolis-Bold.otf in Resources */ = {isa = PBXBuildFile; fileRef = 592BB7D5B656408BBD4CFBF6 /* Metropolis-Bold.otf */; };
+		6A5E0C0D301D283300697441 /* PassportReader in Frameworks */ = {isa = PBXBuildFile; productRef = 6A5E0C0C301D283300697441 /* PassportReader */; };
+		6A5E0C0F301D283C00697441 /* Swoir in Frameworks */ = {isa = PBXBuildFile; productRef = 6A5E0C0E301D283C00697441 /* Swoir */; };
 		B18059E884C0ABDD17F3DC3D /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAC715A2D49A985799AEE119 /* ExpoModulesProvider.swift */; };
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
 		C2010D932CCA518F003AB215 /* PassportReader in Frameworks */ = {isa = PBXBuildFile; productRef = C2010D922CCA518F003AB215 /* PassportReader */; };
@@ -21,9 +23,7 @@
 		C202970A2F311A2A00638FC5 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = C20297082F311A2A00638FC5 /* Localizable.strings */; };
 		C204E74B2EB433BC00914BDE /* Swoir in Frameworks */ = {isa = PBXBuildFile; productRef = C204E74A2EB433BC00914BDE /* Swoir */; };
 		C204E74E2EB43BF000914BDE /* Swoir in Frameworks */ = {isa = PBXBuildFile; productRef = C204E74D2EB43BF000914BDE /* Swoir */; };
-		C2197D2F2CC6A51D00EFB12F /* MRZParser in Frameworks */ = {isa = PBXBuildFile; productRef = C2197D2E2CC6A51D00EFB12F /* MRZParser */; };
 		C2197D362CC6A53D00EFB12F /* VisionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2197D332CC6A53D00EFB12F /* VisionViewController.swift */; };
-		C2197D372CC6A53D00EFB12F /* StringUtils.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2197D312CC6A53D00EFB12F /* StringUtils.swift */; };
 		C2197D382CC6A53D00EFB12F /* ViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2197D322CC6A53D00EFB12F /* ViewController.swift */; };
 		C2197D3A2CC6A53D00EFB12F /* PreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2197D302CC6A53D00EFB12F /* PreviewView.swift */; };
 		C2197D3F2CC6A79F00EFB12F /* MrzScannerModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2197D3E2CC6A79F00EFB12F /* MrzScannerModule.swift */; };
@@ -35,27 +35,17 @@
 		C2486D472CD8865B0020E7CD /* PassportReader in Frameworks */ = {isa = PBXBuildFile; productRef = C2486D462CD8865B0020E7CD /* PassportReader */; };
 		C2486D4A2CD88E680020E7CD /* PassportReader in Frameworks */ = {isa = PBXBuildFile; productRef = C2486D492CD88E680020E7CD /* PassportReader */; };
 		C2486D4D2CDA99830020E7CD /* PassportReader in Frameworks */ = {isa = PBXBuildFile; productRef = C2486D4C2CDA99830020E7CD /* PassportReader */; };
-		C24EA66E2EE3928700873EBC /* opencv2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C24EA66D2EE3928700873EBC /* opencv2.framework */; };
-		C24EA6732EE392B700873EBC /* OpenCVWrapper.mm in Sources */ = {isa = PBXBuildFile; fileRef = C24EA6722EE392B700873EBC /* OpenCVWrapper.mm */; };
 		C257851F2D2AB7CD00495F11 /* PassportReader in Frameworks */ = {isa = PBXBuildFile; productRef = C257851E2D2AB7CD00495F11 /* PassportReader */; };
 		C268CB882EB3D444001229E8 /* Swoir in Frameworks */ = {isa = PBXBuildFile; productRef = C268CB872EB3D444001229E8 /* Swoir */; };
 		C27F91662CC8EE07000239D1 /* PassportReaderModule.m in Sources */ = {isa = PBXBuildFile; fileRef = C27F91642CC8EE07000239D1 /* PassportReaderModule.m */; };
 		C27F91672CC8EE07000239D1 /* PassportReaderModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27F91652CC8EE07000239D1 /* PassportReaderModule.swift */; };
 		C27F916B2CC8EF85000239D1 /* PassportReader in Frameworks */ = {isa = PBXBuildFile; productRef = C27F916A2CC8EF85000239D1 /* PassportReader */; };
-		C29E7ECB2E8EB85D0067AEF3 /* srs_21.local in Resources */ = {isa = PBXBuildFile; fileRef = C29E7ECA2E8EB85D0067AEF3 /* srs_21.local */; };
 		C2A4560D2E5F2A10009B2134 /* Swoir in Frameworks */ = {isa = PBXBuildFile; productRef = C2A4560C2E5F2A0F009B2134 /* Swoir */; };
 		C2A456102E5F2B5A009B2134 /* Swoir in Frameworks */ = {isa = PBXBuildFile; productRef = C2A4560F2E5F2B5A009B2134 /* Swoir */; };
 		C2B12FA22EA8E1DC00641E43 /* Swoir in Frameworks */ = {isa = PBXBuildFile; productRef = C2B12FA12EA8E1DC00641E43 /* Swoir */; };
-		C2B225632ED6656800E42615 /* ImagePreprocessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B2255E2ED6656800E42615 /* ImagePreprocessor.swift */; };
-		C2B225642ED6656800E42615 /* TesseractOCREngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B225622ED6656800E42615 /* TesseractOCREngine.swift */; };
-		C2B225652ED6656800E42615 /* MRZChecksumValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B2255F2ED6656800E42615 /* MRZChecksumValidator.swift */; };
-		C2B225662ED6656800E42615 /* CharacterConfusionMatrix.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B2255C2ED6656800E42615 /* CharacterConfusionMatrix.swift */; };
-		C2B225672ED6656800E42615 /* EnhancedMRZProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B2255D2ED6656800E42615 /* EnhancedMRZProcessor.swift */; };
+		E80E29C34F302C7FFF851664 /* MRZParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42CC4140A2290437045F80F3 /* MRZParser.swift */; };
 		C2B225682ED6656800E42615 /* MRZScanConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B225602ED6656800E42615 /* MRZScanConfig.swift */; };
-		C2B225692ED6656800E42615 /* MultiFrameAggregator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B225612ED6656800E42615 /* MultiFrameAggregator.swift */; };
 		C2B2256A2ED6656900E42615 /* MRZTextOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B2256B2ED6656900E42615 /* MRZTextOverlayView.swift */; };
-		C2B3FE682ED8C10400DCBA4C /* tessdata in Resources */ = {isa = PBXBuildFile; fileRef = C2B3FE672ED8C10400DCBA4C /* tessdata */; };
-		C2D185D02ED8B0560098C858 /* SwiftyTesseract in Frameworks */ = {isa = PBXBuildFile; productRef = C2D185CF2ED8B0560098C858 /* SwiftyTesseract */; };
 		C2F0ADA82E5F505400A9E954 /* Swoir in Frameworks */ = {isa = PBXBuildFile; productRef = C2F0ADA72E5F505400A9E954 /* Swoir */; };
 		C2F0ADAB2E5F510800A9E954 /* Swoir in Frameworks */ = {isa = PBXBuildFile; productRef = C2F0ADAA2E5F510800A9E954 /* Swoir */; };
 		C2F3C99B2D4A95EC00BF231B /* NativeOperationsModule.m in Sources */ = {isa = PBXBuildFile; fileRef = C2F3C9972D4A95EC00BF231B /* NativeOperationsModule.m */; };
@@ -63,59 +53,98 @@
 		C2F3C99E2D4A95EC00BF231B /* NativeOperationsModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2F3C9982D4A95EC00BF231B /* NativeOperationsModule.swift */; };
 		C2F3C99F2D4A95EC00BF231B /* Poseidon2.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2F3C9992D4A95EC00BF231B /* Poseidon2.swift */; };
 		E31A13B1368717257C3D8A28 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ACC823ABC628FABB636CE334 /* PrivacyInfo.xcprivacy */; };
+		XX0CB11D918D166ADBF8CFXX /* CryptoKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = XX3D2B7426C7D2D7D9ABDCXX /* CryptoKit.framework */; };
+		XX307D44A76802A78E499FXX /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = XX3A5A8A771A04EFFEAB2EXX /* Security.framework */; };
+		XX78925BD5253D5563F436XX /* AVKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = XX2781E1AC28DA437C913FXX /* AVKit.framework */; };
+		XX7CEABD78E848DAAB874DXX /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = XX223B082B2CCC36D44B1CXX /* Vision.framework */; };
+		XX8B2898BBA8B2BCD0E11AXX /* CoreNFC.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = XX9A1339D6A2C4B826F473XX /* CoreNFC.framework */; };
+		XXE0A54900D0FC53E68000XX /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = XXC75D19BA0A5F2C0DDBD2XX /* AVFoundation.framework */; };
+		XXF591345217EE8FA8C321XX /* ZKPassportClip.app in Embed App Clips */ = {isa = PBXBuildFile; fileRef = XXF43EE3A73286DC298FC0XX /* ZKPassportClip.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		XXFA66E38C2FED2A8AF8CEXX /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = XX94BC2027446CF5DE8A4EXX /* StoreKit.framework */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		XXF951377659546E38B882XX /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = XXA6EBA65DB4B714E3955AXX;
+			remoteInfo = ZKPassportClip;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		XXF738C40EC3AA7C79D472XX /* Embed App Clips */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/AppClips";
+			dstSubfolderSpec = 16;
+			files = (
+				XXF591345217EE8FA8C321XX /* ZKPassportClip.app in Embed App Clips */,
+			);
+			name = "Embed App Clips";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
-		13B07F961A680F5B00A75B9A /* ZKPassport.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZKPassport.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = zkpassportmobileapp/Images.xcassets; sourceTree = "<group>"; };
-		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = zkpassportmobileapp/Info.plist; sourceTree = "<group>"; };
-		278D86FC2EF3C56D00E5DFC5 /* opencv2 */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = opencv2; path = Frameworks/opencv2.framework/Versions/A/opencv2; sourceTree = "<group>"; };
+		13B07F961A680F5B00A75B9A /* ZKPassport.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; fileEncoding = 4; includeInIndex = 0; path = ZKPassport.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = zkpassportmobileapp/Images.xcassets; sourceTree = "<group>"; };
+		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = text.plist.xml; name = Info.plist; path = zkpassportmobileapp/Info.plist; sourceTree = "<group>"; };
 		34BB0A37D0C742CAB2B2C19F /* Metropolis-Medium.otf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 9; includeInIndex = 0; lastKnownFileType = unknown; name = "Metropolis-Medium.otf"; path = "../assets/fonts/Metropolis-Medium.otf"; sourceTree = "<group>"; };
-		5707CE4AD9E5719F59916051 /* Pods-zkpassportmobileapp.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-zkpassportmobileapp.release.xcconfig"; path = "Target Support Files/Pods-zkpassportmobileapp/Pods-zkpassportmobileapp.release.xcconfig"; sourceTree = "<group>"; };
+		5707CE4AD9E5719F59916051 /* Pods-zkpassportmobileapp.release.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-zkpassportmobileapp.release.xcconfig"; path = "Target Support Files/Pods-zkpassportmobileapp/Pods-zkpassportmobileapp.release.xcconfig"; sourceTree = "<group>"; };
 		592BB7D5B656408BBD4CFBF6 /* Metropolis-Bold.otf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 9; includeInIndex = 0; lastKnownFileType = unknown; name = "Metropolis-Bold.otf"; path = "../assets/fonts/Metropolis-Bold.otf"; sourceTree = "<group>"; };
 		61C8BCC8E22B4EB7B1EABD3E /* zkpassportmobileapp-Bridging-Header.h */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.h; name = "zkpassportmobileapp-Bridging-Header.h"; path = "zkpassportmobileapp/zkpassportmobileapp-Bridging-Header.h"; sourceTree = "<group>"; };
 		72DDD5030B144980A695AF4F /* Metropolis-SemiBold.otf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 9; includeInIndex = 0; lastKnownFileType = unknown; name = "Metropolis-SemiBold.otf"; path = "../assets/fonts/Metropolis-SemiBold.otf"; sourceTree = "<group>"; };
-		8F5BB255BE10C0F542528A42 /* Pods_zkpassportmobileapp.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_zkpassportmobileapp.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		8F5BB255BE10C0F542528A42 /* Pods_zkpassportmobileapp.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; fileEncoding = 4; includeInIndex = 1; path = Pods_zkpassportmobileapp.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		95D3F1E0586E40109094B0B1 /* noop-file.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = "noop-file.swift"; path = "zkpassportmobileapp/noop-file.swift"; sourceTree = "<group>"; };
-		AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = SplashScreen.storyboard; path = zkpassportmobileapp/SplashScreen.storyboard; sourceTree = "<group>"; };
-		ACC823ABC628FABB636CE334 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = zkpassportmobileapp/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		BB2F792C24A3F905000567C9 /* Expo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = Expo.plist; sourceTree = "<group>"; };
-		C2010D942CCA68BC003AB215 /* PassportReader */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = PassportReader; sourceTree = "<group>"; };
-		C20297052F311A2A00638FC5 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
-		C20297062F311A2A00638FC5 /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/Localizable.strings; sourceTree = "<group>"; };
-		C20297072F311A2A00638FC5 /* pt */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = pt; path = pt.lproj/Localizable.strings; sourceTree = "<group>"; };
-		C2197D302CC6A53D00EFB12F /* PreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewView.swift; sourceTree = "<group>"; };
-		C2197D312CC6A53D00EFB12F /* StringUtils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StringUtils.swift; sourceTree = "<group>"; };
-		C2197D322CC6A53D00EFB12F /* ViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewController.swift; sourceTree = "<group>"; };
-		C2197D332CC6A53D00EFB12F /* VisionViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionViewController.swift; sourceTree = "<group>"; };
-		C2197D3D2CC6A79F00EFB12F /* MrzScannerModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MrzScannerModule.m; sourceTree = "<group>"; };
-		C2197D3E2CC6A79F00EFB12F /* MrzScannerModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MrzScannerModule.swift; sourceTree = "<group>"; };
-		C2197D412CC79A7E00EFB12F /* NoirModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = NoirModule.m; sourceTree = "<group>"; };
-		C2197D422CC79A7E00EFB12F /* NoirModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoirModule.swift; sourceTree = "<group>"; };
-		C23EBB452E5C5B490027E80F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = zkpassportmobileapp/AppDelegate.swift; sourceTree = "<group>"; };
-		C24EA66D2EE3928700873EBC /* opencv2.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = opencv2.framework; path = Frameworks/opencv2.framework; sourceTree = "<group>"; };
-		C24EA6712EE392B700873EBC /* OpenCVWrapper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = OpenCVWrapper.h; sourceTree = "<group>"; };
-		C24EA6722EE392B700873EBC /* OpenCVWrapper.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = OpenCVWrapper.mm; sourceTree = "<group>"; };
-		C27F91642CC8EE07000239D1 /* PassportReaderModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PassportReaderModule.m; sourceTree = "<group>"; };
-		C27F91652CC8EE07000239D1 /* PassportReaderModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassportReaderModule.swift; sourceTree = "<group>"; };
-		C29E7ECA2E8EB85D0067AEF3 /* srs_21.local */ = {isa = PBXFileReference; lastKnownFileType = file; path = srs_21.local; sourceTree = "<group>"; };
-		C2B2255C2ED6656800E42615 /* CharacterConfusionMatrix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterConfusionMatrix.swift; sourceTree = "<group>"; };
-		C2B2255D2ED6656800E42615 /* EnhancedMRZProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnhancedMRZProcessor.swift; sourceTree = "<group>"; };
-		C2B2255E2ED6656800E42615 /* ImagePreprocessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagePreprocessor.swift; sourceTree = "<group>"; };
-		C2B2255F2ED6656800E42615 /* MRZChecksumValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MRZChecksumValidator.swift; sourceTree = "<group>"; };
-		C2B225602ED6656800E42615 /* MRZScanConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MRZScanConfig.swift; sourceTree = "<group>"; };
-		C2B225612ED6656800E42615 /* MultiFrameAggregator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiFrameAggregator.swift; sourceTree = "<group>"; };
-		C2B225622ED6656800E42615 /* TesseractOCREngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TesseractOCREngine.swift; sourceTree = "<group>"; };
-		C2B2256B2ED6656900E42615 /* MRZTextOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MRZTextOverlayView.swift; sourceTree = "<group>"; };
-		C2B3FE672ED8C10400DCBA4C /* tessdata */ = {isa = PBXFileReference; lastKnownFileType = folder; name = tessdata; path = zkpassportmobileapp/tessdata; sourceTree = "<group>"; };
-		C2F3C9952D4A95EC00BF231B /* IMT.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMT.swift; sourceTree = "<group>"; };
-		C2F3C9972D4A95EC00BF231B /* NativeOperationsModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = NativeOperationsModule.m; sourceTree = "<group>"; };
-		C2F3C9982D4A95EC00BF231B /* NativeOperationsModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeOperationsModule.swift; sourceTree = "<group>"; };
-		C2F3C9992D4A95EC00BF231B /* Poseidon2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Poseidon2.swift; sourceTree = "<group>"; };
-		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
-		F52CFB2A46B5B6D7DA60FB9A /* Pods-zkpassportmobileapp.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-zkpassportmobileapp.debug.xcconfig"; path = "Target Support Files/Pods-zkpassportmobileapp/Pods-zkpassportmobileapp.debug.xcconfig"; sourceTree = "<group>"; };
-		FAC715A2D49A985799AEE119 /* ExpoModulesProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpoModulesProvider.swift; path = "Pods/Target Support Files/Pods-zkpassportmobileapp/ExpoModulesProvider.swift"; sourceTree = "<group>"; };
+		AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = file.storyboard; name = SplashScreen.storyboard; path = zkpassportmobileapp/SplashScreen.storyboard; sourceTree = "<group>"; };
+		ACC823ABC628FABB636CE334 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = zkpassportmobileapp/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		BB2F792C24A3F905000567C9 /* Expo.plist */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = text.plist.xml; path = Expo.plist; sourceTree = "<group>"; };
+		C2010D942CCA68BC003AB215 /* PassportReader */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = wrapper; path = PassportReader; sourceTree = "<group>"; };
+		C20297052F311A2A00638FC5 /* en */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		C20297062F311A2A00638FC5 /* fr */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/Localizable.strings; sourceTree = "<group>"; };
+		C20297072F311A2A00638FC5 /* pt */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = text.plist.strings; name = pt; path = pt.lproj/Localizable.strings; sourceTree = "<group>"; };
+		C2197D302CC6A53D00EFB12F /* PreviewView.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = PreviewView.swift; sourceTree = "<group>"; };
+		C2197D322CC6A53D00EFB12F /* ViewController.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = ViewController.swift; sourceTree = "<group>"; };
+		C2197D332CC6A53D00EFB12F /* VisionViewController.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = VisionViewController.swift; sourceTree = "<group>"; };
+		C2197D3D2CC6A79F00EFB12F /* MrzScannerModule.m */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; path = MrzScannerModule.m; sourceTree = "<group>"; };
+		C2197D3E2CC6A79F00EFB12F /* MrzScannerModule.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = MrzScannerModule.swift; sourceTree = "<group>"; };
+		C2197D412CC79A7E00EFB12F /* NoirModule.m */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; path = NoirModule.m; sourceTree = "<group>"; };
+		C2197D422CC79A7E00EFB12F /* NoirModule.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = NoirModule.swift; sourceTree = "<group>"; };
+		C23EBB452E5C5B490027E80F /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = zkpassportmobileapp/AppDelegate.swift; sourceTree = "<group>"; };
+		C27F91642CC8EE07000239D1 /* PassportReaderModule.m */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; path = PassportReaderModule.m; sourceTree = "<group>"; };
+		C27F91652CC8EE07000239D1 /* PassportReaderModule.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = PassportReaderModule.swift; sourceTree = "<group>"; };
+		42CC4140A2290437045F80F3 /* MRZParser.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = MRZParser.swift; sourceTree = "<group>"; };
+		C2B225602ED6656800E42615 /* MRZScanConfig.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = MRZScanConfig.swift; sourceTree = "<group>"; };
+		C2B2256B2ED6656900E42615 /* MRZTextOverlayView.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = MRZTextOverlayView.swift; sourceTree = "<group>"; };
+		C2F3C9952D4A95EC00BF231B /* IMT.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = IMT.swift; sourceTree = "<group>"; };
+		C2F3C9972D4A95EC00BF231B /* NativeOperationsModule.m */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; path = NativeOperationsModule.m; sourceTree = "<group>"; };
+		C2F3C9982D4A95EC00BF231B /* NativeOperationsModule.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = NativeOperationsModule.swift; sourceTree = "<group>"; };
+		C2F3C9992D4A95EC00BF231B /* Poseidon2.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; path = Poseidon2.swift; sourceTree = "<group>"; };
+		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		F52CFB2A46B5B6D7DA60FB9A /* Pods-zkpassportmobileapp.debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-zkpassportmobileapp.debug.xcconfig"; path = "Target Support Files/Pods-zkpassportmobileapp/Pods-zkpassportmobileapp.debug.xcconfig"; sourceTree = "<group>"; };
+		FAC715A2D49A985799AEE119 /* ExpoModulesProvider.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpoModulesProvider.swift; path = "Pods/Target Support Files/Pods-zkpassportmobileapp/ExpoModulesProvider.swift"; sourceTree = "<group>"; };
+		XX223B082B2CCC36D44B1CXX /* Vision.framework */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
+		XX2781E1AC28DA437C913FXX /* AVKit.framework */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = wrapper.framework; name = AVKit.framework; path = System/Library/Frameworks/AVKit.framework; sourceTree = SDKROOT; };
+		XX3A5A8A771A04EFFEAB2EXX /* Security.framework */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		XX3D2B7426C7D2D7D9ABDCXX /* CryptoKit.framework */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = wrapper.framework; name = CryptoKit.framework; path = System/Library/Frameworks/CryptoKit.framework; sourceTree = SDKROOT; };
+		XX94BC2027446CF5DE8A4EXX /* StoreKit.framework */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = wrapper.framework; name = StoreKit.framework; path = System/Library/Frameworks/StoreKit.framework; sourceTree = SDKROOT; };
+		XX9A1339D6A2C4B826F473XX /* CoreNFC.framework */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = wrapper.framework; name = CoreNFC.framework; path = System/Library/Frameworks/CoreNFC.framework; sourceTree = SDKROOT; };
+		XXC75D19BA0A5F2C0DDBD2XX /* AVFoundation.framework */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
+		XXF43EE3A73286DC298FC0XX /* ZKPassportClip.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; fileEncoding = 4; includeInIndex = 0; path = ZKPassportClip.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		XXF417C5C6FE7B6AE8CCC6XX /* Exceptions for "clip" folder in "ZKPassportClip" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				"expo-target.config.js",
+				Info.plist,
+			);
+			target = XXA6EBA65DB4B714E3955AXX /* ZKPassportClip */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		C2DBC7D22E8D89E000FE1277 /* zkpassporttests */ = {
@@ -127,6 +156,18 @@
 			explicitFolders = (
 			);
 			path = zkpassporttests;
+			sourceTree = "<group>";
+		};
+		XX5CC2F13C72D640545CE9XX /* clip */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				XXF417C5C6FE7B6AE8CCC6XX /* Exceptions for "clip" folder in "ZKPassportClip" target */,
+			);
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = clip;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -149,13 +190,26 @@
 				C268CB882EB3D444001229E8 /* Swoir in Frameworks */,
 				C2B12FA22EA8E1DC00641E43 /* Swoir in Frameworks */,
 				C2486D4A2CD88E680020E7CD /* PassportReader in Frameworks */,
-				C2D185D02ED8B0560098C858 /* SwiftyTesseract in Frameworks */,
 				C257851F2D2AB7CD00495F11 /* PassportReader in Frameworks */,
 				C2A456102E5F2B5A009B2134 /* Swoir in Frameworks */,
 				C204E74B2EB433BC00914BDE /* Swoir in Frameworks */,
-				C2197D2F2CC6A51D00EFB12F /* MRZParser in Frameworks */,
-				C24EA66E2EE3928700873EBC /* opencv2.framework in Frameworks */,
 				0003233B6281FAE346117913 /* Pods_zkpassportmobileapp.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		XX074B8811C1CF8E8A3D74XX /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				XX8B2898BBA8B2BCD0E11AXX /* CoreNFC.framework in Frameworks */,
+				6A5E0C0D301D283300697441 /* PassportReader in Frameworks */,
+				XXE0A54900D0FC53E68000XX /* AVFoundation.framework in Frameworks */,
+				XX78925BD5253D5563F436XX /* AVKit.framework in Frameworks */,
+				XX7CEABD78E848DAAB874DXX /* Vision.framework in Frameworks */,
+				XXFA66E38C2FED2A8AF8CEXX /* StoreKit.framework in Frameworks */,
+				XX307D44A76802A78E499FXX /* Security.framework in Frameworks */,
+				XX0CB11D918D166ADBF8CFXX /* CryptoKit.framework in Frameworks */,
+				6A5E0C0F301D283C00697441 /* Swoir in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -165,7 +219,6 @@
 		13B07FAE1A68108700A75B9A /* zkpassportmobileapp */ = {
 			isa = PBXGroup;
 			children = (
-				C29E7ECA2E8EB85D0067AEF3 /* srs_21.local */,
 				C23EBB452E5C5B490027E80F /* AppDelegate.swift */,
 				C2F3C9952D4A95EC00BF231B /* IMT.swift */,
 				C2F3C9972D4A95EC00BF231B /* NativeOperationsModule.m */,
@@ -192,11 +245,16 @@
 		2D16E6871FA4F8E400B85C8A /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
-				278D86FC2EF3C56D00E5DFC5 /* opencv2 */,
-				C24EA66D2EE3928700873EBC /* opencv2.framework */,
 				C2010D942CCA68BC003AB215 /* PassportReader */,
 				ED297162215061F000B7C4FE /* JavaScriptCore.framework */,
 				8F5BB255BE10C0F542528A42 /* Pods_zkpassportmobileapp.framework */,
+				XX9A1339D6A2C4B826F473XX /* CoreNFC.framework */,
+				XXC75D19BA0A5F2C0DDBD2XX /* AVFoundation.framework */,
+				XX2781E1AC28DA437C913FXX /* AVKit.framework */,
+				XX223B082B2CCC36D44B1CXX /* Vision.framework */,
+				XX94BC2027446CF5DE8A4EXX /* StoreKit.framework */,
+				XX3A5A8A771A04EFFEAB2EXX /* Security.framework */,
+				XX3D2B7426C7D2D7D9ABDCXX /* CryptoKit.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -221,7 +279,7 @@
 		83CBB9F61A601CBA00E9B192 = {
 			isa = PBXGroup;
 			children = (
-				C2B3FE672ED8C10400DCBA4C /* tessdata */,
+				XX3E41C1850246162C0061XX /* expo:targets */,
 				13B07FAE1A68108700A75B9A /* zkpassportmobileapp */,
 				832341AE1AAA6A7D00B99B32 /* Libraries */,
 				C2DBC7D22E8D89E000FE1277 /* zkpassporttests */,
@@ -240,6 +298,7 @@
 			isa = PBXGroup;
 			children = (
 				13B07F961A680F5B00A75B9A /* ZKPassport.app */,
+				XXF43EE3A73286DC298FC0XX /* ZKPassportClip.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -273,18 +332,10 @@
 			isa = PBXGroup;
 			children = (
 				C20297092F311A2A00638FC5 /* Resources */,
-				C24EA6712EE392B700873EBC /* OpenCVWrapper.h */,
-				C24EA6722EE392B700873EBC /* OpenCVWrapper.mm */,
-				C2B2255C2ED6656800E42615 /* CharacterConfusionMatrix.swift */,
-				C2B2255D2ED6656800E42615 /* EnhancedMRZProcessor.swift */,
-				C2B2255E2ED6656800E42615 /* ImagePreprocessor.swift */,
-				C2B2255F2ED6656800E42615 /* MRZChecksumValidator.swift */,
+				42CC4140A2290437045F80F3 /* MRZParser.swift */,
 				C2B225602ED6656800E42615 /* MRZScanConfig.swift */,
 				C2B2256B2ED6656900E42615 /* MRZTextOverlayView.swift */,
-				C2B225612ED6656800E42615 /* MultiFrameAggregator.swift */,
-				C2B225622ED6656800E42615 /* TesseractOCREngine.swift */,
 				C2197D302CC6A53D00EFB12F /* PreviewView.swift */,
-				C2197D312CC6A53D00EFB12F /* StringUtils.swift */,
 				C2197D322CC6A53D00EFB12F /* ViewController.swift */,
 				C2197D332CC6A53D00EFB12F /* VisionViewController.swift */,
 			);
@@ -308,6 +359,15 @@
 			name = ExpoModulesProviders;
 			sourceTree = "<group>";
 		};
+		XX3E41C1850246162C0061XX /* expo:targets */ = {
+			isa = PBXGroup;
+			children = (
+				XX5CC2F13C72D640545CE9XX /* clip */,
+			);
+			name = "expo:targets";
+			path = ../targets;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -323,15 +383,39 @@
 				00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */,
 				60A82EA3DD6B62636087E746 /* [CP] Embed Pods Frameworks */,
 				960E43DA35E8C3A5D40F1110 /* [CP] Copy Pods Resources */,
+				XXF738C40EC3AA7C79D472XX /* Embed App Clips */,
+				C2AA11000000000000000002 /* Remove unused prover stub framework */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				XXF94FD2EF87199909BD04XX /* PBXTargetDependency */,
 			);
 			name = zkpassportmobileapp;
 			productName = zkpassportmobileapp;
 			productReference = 13B07F961A680F5B00A75B9A /* ZKPassport.app */;
 			productType = "com.apple.product-type.application";
+		};
+		XXA6EBA65DB4B714E3955AXX /* ZKPassportClip */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = XXF8F112211884626FA51AXX /* Build configuration list for PBXNativeTarget "ZKPassportClip" */;
+			buildPhases = (
+				XX074B8811C1CF8E8A3D74XX /* Frameworks */,
+				XXE45443DC38DCFE1DB622XX /* Sources */,
+				XXFA5A8CCDD805DF7AEF9CXX /* Resources */,
+				C2AA11000000000000000001 /* Sync App Clip build number to parent app */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				XX5CC2F13C72D640545CE9XX /* clip */,
+			);
+			name = ZKPassportClip;
+			productName = ZKPassportClip;
+			productReference = XXF43EE3A73286DC298FC0XX /* ZKPassportClip.app */;
+			productType = "com.apple.product-type.application.on-demand-install-capable";
 		};
 /* End PBXNativeTarget section */
 
@@ -344,6 +428,11 @@
 				TargetAttributes = {
 					13B07F861A680F5B00A75B9A = {
 						LastSwiftMigration = 1250;
+					};
+					XXA6EBA65DB4B714E3955AXX = {
+						CreatedOnToolsVersion = 14.3;
+						DevelopmentTeam = YL5MS3Z639;
+						ProvisioningStyle = Automatic;
 					};
 				};
 			};
@@ -359,16 +448,15 @@
 			);
 			mainGroup = 83CBB9F61A601CBA00E9B192;
 			packageReferences = (
-				C2197D2D2CC6A51D00EFB12F /* XCRemoteSwiftPackageReference "MRZParser" */,
 				C257851D2D2AB7CD00495F11 /* XCLocalSwiftPackageReference "PassportReader" */,
 				C204E74C2EB43BF000914BDE /* XCRemoteSwiftPackageReference "Swoir" */,
-				C2D185CE2ED8B0560098C858 /* XCRemoteSwiftPackageReference "SwiftyTesseract" */,
 			);
 			productRefGroup = 83CBBA001A601CBA00E9B192 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
 				13B07F861A680F5B00A75B9A /* zkpassportmobileapp */,
+				XXA6EBA65DB4B714E3955AXX /* ZKPassportClip */,
 			);
 		};
 /* End PBXProject section */
@@ -378,7 +466,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				C2B3FE682ED8C10400DCBA4C /* tessdata in Resources */,
 				BB2F792D24A3F905000567C9 /* Expo.plist in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */,
@@ -387,7 +474,13 @@
 				52304EDAE53E4E3DA3EC62B9 /* Metropolis-Bold.otf in Resources */,
 				4DFA8DD12FE34DC08468127A /* Metropolis-SemiBold.otf in Resources */,
 				E31A13B1368717257C3D8A28 /* PrivacyInfo.xcprivacy in Resources */,
-				C29E7ECB2E8EB85D0067AEF3 /* srs_21.local in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		XXFA5A8CCDD805DF7AEF9CXX /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -400,9 +493,13 @@
 			buildActionMask = 2147483647;
 			files = (
 			);
+			inputFileListPaths = (
+			);
 			inputPaths = (
 			);
 			name = "Bundle React Native code and images";
+			outputFileListPaths = (
+			);
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -465,6 +562,37 @@
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-zkpassportmobileapp/Pods-zkpassportmobileapp-resources.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
+		C2AA11000000000000000001 /* Sync App Clip build number to parent app */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Sync App Clip build number to parent app";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# Two App-Clip-specific fixes applied to the clip's built Info.plist, after\n# Info.plist processing (this phase depends on the plist via inputPaths):\n#  1. CFBundleVersion must match the parent app. EAS remote versioning bumps\n#     only the parent's Info.plist, so copy that value across.\n#  2. CFBundleIconName (top level) is required by App Store validation, but\n#     actool only writes the nested CFBundleIcons - so set the top-level key.\nset -e\nCLIP_PLIST=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\nPARENT_PLIST=\"$SRCROOT/zkpassportmobileapp/Info.plist\"\nif [ ! -f \"$CLIP_PLIST\" ]; then\n  echo \"warning: clip Info.plist not found at $CLIP_PLIST\"\n  exit 0\nfi\nif [ -f \"$PARENT_PLIST\" ]; then\n  BN=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleVersion\" \"$PARENT_PLIST\")\n  /usr/libexec/PlistBuddy -c \"Set :CFBundleVersion $BN\" \"$CLIP_PLIST\"\n  echo \"Synced App Clip CFBundleVersion to parent app: $BN\"\nelse\n  echo \"warning: parent Info.plist not found; skipped build-number sync\"\nfi\n/usr/libexec/PlistBuddy -c \"Add :CFBundleIconName string AppIcon\" \"$CLIP_PLIST\" 2>/dev/null || /usr/libexec/PlistBuddy -c \"Set :CFBundleIconName AppIcon\" \"$CLIP_PLIST\"\necho \"Set App Clip CFBundleIconName = AppIcon\"\n# PlistBuddy saves the plist as XML text. Binary is about 1.6 KB smaller, and the clip is close to Apple's size limit.\n/usr/bin/plutil -convert binary1 \"$CLIP_PLIST\"\n\n# Remove dead static-linked framework stubs (SwoirenbergLib + OpenSSL are linked into the binary; the embedded .framework copies are unused, trip ITMS-90208 on min-OS, and waste space).\nif [ \"$ACTION\" = \"install\" ]; then\n  FW_DIR=\"$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH\"\n  rm -rf \"$FW_DIR/SwoirenbergLib.framework\" \"$FW_DIR/OpenSSL.framework\"\n  echo \"Removed dead static-framework stubs from $FW_DIR\"\nfi\n";
+		};
+		C2AA11000000000000000002 /* Remove unused prover stub framework */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Remove unused prover stub framework";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# The prover library is static and linked into the app binary. Xcode still embeds a\n# small stub framework that nothing loads. The stub is built for the app's minimum iOS,\n# but keeps the package's older value in its Info.plist, and App Store Connect rejects\n# that mismatch (ITMS-90208). The App Clip removes the same stub.\nif [ \"$ACTION\" = \"install\" ]; then\n  rm -rf \"$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/SwoirenbergLib.framework\"\nfi\n";
+		};
 		F49D87948D48A7817E569C0A /* [Expo] Configure project */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -474,11 +602,16 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/.xcode.env",
+				"$(SRCROOT)/.xcode.env.local",
+				"$(SRCROOT)/zkpassportmobileapp/zkpassportmobileapp.entitlements",
+				"$(SRCROOT)/Pods/Target Support Files/Pods-zkpassportmobileapp/expo-configure-project.sh",
 			);
 			name = "[Expo] Configure project";
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(SRCROOT)/Pods/Target Support Files/Pods-zkpassportmobileapp/ExpoModulesProvider.swift",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -496,15 +629,9 @@
 				C2197D432CC79A7E00EFB12F /* NoirModule.swift in Sources */,
 				C2197D442CC79A7E00EFB12F /* NoirModule.m in Sources */,
 				C2197D362CC6A53D00EFB12F /* VisionViewController.swift in Sources */,
-				C2197D372CC6A53D00EFB12F /* StringUtils.swift in Sources */,
-				C2B225632ED6656800E42615 /* ImagePreprocessor.swift in Sources */,
-				C2B225642ED6656800E42615 /* TesseractOCREngine.swift in Sources */,
-				C2B225652ED6656800E42615 /* MRZChecksumValidator.swift in Sources */,
-				C2B225662ED6656800E42615 /* CharacterConfusionMatrix.swift in Sources */,
-				C2B225672ED6656800E42615 /* EnhancedMRZProcessor.swift in Sources */,
+				E80E29C34F302C7FFF851664 /* MRZParser.swift in Sources */,
 				C2B225682ED6656800E42615 /* MRZScanConfig.swift in Sources */,
 				C2B2256A2ED6656900E42615 /* MRZTextOverlayView.swift in Sources */,
-				C2B225692ED6656800E42615 /* MultiFrameAggregator.swift in Sources */,
 				C2197D382CC6A53D00EFB12F /* ViewController.swift in Sources */,
 				C2197D3A2CC6A53D00EFB12F /* PreviewView.swift in Sources */,
 				C23EBB462E5C5B490027E80F /* AppDelegate.swift in Sources */,
@@ -516,11 +643,25 @@
 				0EE5968FAA5A4C76BE23437F /* noop-file.swift in Sources */,
 				C27F91662CC8EE07000239D1 /* PassportReaderModule.m in Sources */,
 				C27F91672CC8EE07000239D1 /* PassportReaderModule.swift in Sources */,
-				C24EA6732EE392B700873EBC /* OpenCVWrapper.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		XXE45443DC38DCFE1DB622XX /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		XXF94FD2EF87199909BD04XX /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = XXA6EBA65DB4B714E3955AXX /* ZKPassportClip */;
+			targetProxy = XXF951377659546E38B882XX /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		C20297082F311A2A00638FC5 /* Localizable.strings */ = {
@@ -540,6 +681,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = F52CFB2A46B5B6D7DA60FB9A /* Pods-zkpassportmobileapp.debug.xcconfig */;
 			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = zkpassportmobileapp/zkpassportmobileapp.entitlements;
@@ -548,10 +690,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = YL5MS3Z639;
 				ENABLE_BITCODE = NO;
-				FRAMEWORK_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/Frameworks",
-				);
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
 					"FB_SONARKIT_ENABLED=1",
@@ -596,7 +734,6 @@
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RCTDeprecation/RCTDeprecation.framework/Headers\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RCTTypeSafety/RCTTypeSafety.framework/Headers\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RNCAsyncStorage/RNCAsyncStorage.framework/Headers\"",
-					"\"${PODS_CONFIGURATION_BUILD_DIR}/RNFS/RNFS.framework/Headers\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RNKeychain/RNKeychain.framework/Headers\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RNSVG/RNSVG.framework/Headers\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RNScreens/RNScreens.framework/Headers\"",
@@ -693,21 +830,23 @@
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/expo-dev-launcher/Swift Compatibility Header\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/expo-dev-menu/Swift Compatibility Header\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/expo-dev-menu-interface/Swift Compatibility Header\"",
-					"$(PROJECT_DIR)/Frameworks/opencv2.framework/Headers",
 				);
 				INFOPLIST_FILE = zkpassportmobileapp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ZKPassport;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				IPHONEOS_DEPLOYMENT_TARGET = 15.2;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.6.5;
+				OPENSSL_FORCE_LOAD = "";
+				"OPENSSL_FORCE_LOAD[sdk=iphoneos*]" = "-Wl,-force_load,$(SRCROOT)/PassportReader/OpenSSL.xcframework/ios-arm64/OpenSSL.framework/OpenSSL";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"$(OPENSSL_FORCE_LOAD)",
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
 				PRODUCT_BUNDLE_IDENTIFIER = app.zkpassport.zkpassport;
@@ -729,6 +868,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 5707CE4AD9E5719F59916051 /* Pods-zkpassportmobileapp.release.xcconfig */;
 			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = zkpassportmobileapp/zkpassportmobileapp.entitlements;
@@ -736,10 +876,6 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = YL5MS3Z639;
-				FRAMEWORK_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/Frameworks",
-				);
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/AppAttestModule/AppAttestModule.framework/Headers\"",
@@ -780,7 +916,6 @@
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RCTDeprecation/RCTDeprecation.framework/Headers\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RCTTypeSafety/RCTTypeSafety.framework/Headers\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RNCAsyncStorage/RNCAsyncStorage.framework/Headers\"",
-					"\"${PODS_CONFIGURATION_BUILD_DIR}/RNFS/RNFS.framework/Headers\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RNKeychain/RNKeychain.framework/Headers\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RNSVG/RNSVG.framework/Headers\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/RNScreens/RNScreens.framework/Headers\"",
@@ -873,21 +1008,23 @@
 					"\"$(PODS_ROOT)/Headers/Private/React-Core\"",
 					"\"$(PODS_ROOT)/Headers/Private/Yoga\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/expo-dev-menu-interface/Swift Compatibility Header\"",
-					"$(PROJECT_DIR)/Frameworks/opencv2.framework/Headers",
 				);
 				INFOPLIST_FILE = zkpassportmobileapp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ZKPassport;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				IPHONEOS_DEPLOYMENT_TARGET = 15.2;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.6.5;
+				OPENSSL_FORCE_LOAD = "";
+				"OPENSSL_FORCE_LOAD[sdk=iphoneos*]" = "-Wl,-force_load,$(SRCROOT)/PassportReader/OpenSSL.xcframework/ios-arm64/OpenSSL.framework/OpenSSL";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"$(OPENSSL_FORCE_LOAD)",
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
 				PRODUCT_BUNDLE_IDENTIFIER = app.zkpassport.zkpassport;
@@ -963,8 +1100,22 @@
 					"${PODS_CONFIGURATION_BUILD_DIR}/React-NativeModulesApple/React_NativeModulesApple.framework/Headers",
 					"${PODS_CONFIGURATION_BUILD_DIR}/React-graphics/React_graphics.framework/Headers",
 					"${PODS_CONFIGURATION_BUILD_DIR}/React-graphics/React_graphics.framework/Headers/react/renderer/graphics/platform/ios",
+					"${PODS_CONFIGURATION_BUILD_DIR}/React-runtimeexecutor/React_runtimeexecutor.framework/Headers",
+					"${PODS_CONFIGURATION_BUILD_DIR}/React-runtimeexecutor/React_runtimeexecutor.framework/Headers/platform/ios",
+					"${PODS_ROOT}/ReactCommon",
+					"${PODS_ROOT}/ReactCommon/react/nativemodule/core",
+					"${PODS_ROOT}/React-runtimeexecutor",
+					"${PODS_ROOT}/React-runtimeexecutor/platform/ios",
+					"${PODS_ROOT}/ReactCommon-Samples",
+					"${PODS_ROOT}/ReactCommon-Samples/platform/ios",
+					"${PODS_ROOT}/React-Fabric/react/renderer/components/view/platform/cxx",
+					"${PODS_ROOT}/React-NativeModulesApple",
+					"${PODS_ROOT}/React-graphics",
+					"${PODS_ROOT}/React-graphics/react/renderer/graphics/platform/ios",
+					"${PODS_ROOT}/React-featureflags",
+					"${PODS_ROOT}/React-renderercss",
 				);
-				IPHONEOS_DEPLOYMENT_TARGET = 13.4;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LD = "";
 				LDPLUSPLUS = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -974,13 +1125,23 @@
 				LIBRARY_SEARCH_PATHS = "$(SDKROOT)/usr/lib/swift\"$(inherited)\"";
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
+				OTHER_CFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
+				OTHER_CPLUSPLUSFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					" ",
 				);
+				PODFILE_DIR = "$(SRCROOT)";
 				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native";
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
+				SWIFT_ENABLE_EXPLICIT_MODULES = NO;
 				USE_HERMES = true;
 			};
 			name = Debug;
@@ -1037,8 +1198,22 @@
 					"${PODS_CONFIGURATION_BUILD_DIR}/React-NativeModulesApple/React_NativeModulesApple.framework/Headers",
 					"${PODS_CONFIGURATION_BUILD_DIR}/React-graphics/React_graphics.framework/Headers",
 					"${PODS_CONFIGURATION_BUILD_DIR}/React-graphics/React_graphics.framework/Headers/react/renderer/graphics/platform/ios",
+					"${PODS_CONFIGURATION_BUILD_DIR}/React-runtimeexecutor/React_runtimeexecutor.framework/Headers",
+					"${PODS_CONFIGURATION_BUILD_DIR}/React-runtimeexecutor/React_runtimeexecutor.framework/Headers/platform/ios",
+					"${PODS_ROOT}/ReactCommon",
+					"${PODS_ROOT}/ReactCommon/react/nativemodule/core",
+					"${PODS_ROOT}/React-runtimeexecutor",
+					"${PODS_ROOT}/React-runtimeexecutor/platform/ios",
+					"${PODS_ROOT}/ReactCommon-Samples",
+					"${PODS_ROOT}/ReactCommon-Samples/platform/ios",
+					"${PODS_ROOT}/React-Fabric/react/renderer/components/view/platform/cxx",
+					"${PODS_ROOT}/React-NativeModulesApple",
+					"${PODS_ROOT}/React-graphics",
+					"${PODS_ROOT}/React-graphics/react/renderer/graphics/platform/ios",
+					"${PODS_ROOT}/React-featureflags",
+					"${PODS_ROOT}/React-renderercss",
 				);
-				IPHONEOS_DEPLOYMENT_TARGET = 13.4;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LD = "";
 				LDPLUSPLUS = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1047,16 +1222,128 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(SDKROOT)/usr/lib/swift\"$(inherited)\"";
 				MTL_ENABLE_DEBUG_INFO = NO;
+				OTHER_CFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
+				OTHER_CPLUSPLUSFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					" ",
 				);
+				PODFILE_DIR = "$(SRCROOT)";
 				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native";
 				SDKROOT = iphoneos;
+				SWIFT_ENABLE_EXPLICIT_MODULES = NO;
 				USE_HERMES = true;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
+		};
+		XX242DF7A81A4532A38CA4XX /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_OPTIMIZATION = space;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CODE_SIGN_ENTITLEMENTS = .targets/ZKPassportClip/generated.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEPLOYMENT_POSTPROCESSING = YES;
+				DEVELOPMENT_TEAM = YL5MS3Z639;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ../targets/clip/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = ZKPassport;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.6.5;
+				MTL_FAST_MATH = YES;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-no_exported_symbols",
+					"-Wl,-no_function_starts",
+				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				PRODUCT_BUNDLE_IDENTIFIER = app.zkpassport.zkpassport.clip;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				STRIP_INSTALLED_PRODUCT = YES;
+				STRIP_STYLE = all;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/../targets/clip/ZKPassportCore/include/zkpassport_ffi.h";
+				SWIFT_OPTIMIZATION_LEVEL = "-Osize";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		XX65D99D16948094B120BAXX /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CODE_SIGN_ENTITLEMENTS = .targets/ZKPassportClip/generated.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = YL5MS3Z639;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ../targets/clip/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = ZKPassport;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.6.5;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
+				PRODUCT_BUNDLE_IDENTIFIER = app.zkpassport.zkpassport.clip;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/../targets/clip/ZKPassportCore/include/zkpassport_ffi.h";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
 		};
 /* End XCBuildConfiguration section */
 
@@ -1079,6 +1366,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		XXF8F112211884626FA51AXX /* Build configuration list for PBXNativeTarget "ZKPassportClip" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				XX65D99D16948094B120BAXX /* Debug */,
+				XX242DF7A81A4532A38CA4XX /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -1094,15 +1390,7 @@
 			repositoryURL = "https://github.com/Swoir/Swoir";
 			requirement = {
 				kind = exactVersion;
-				version = "1.0.0-beta.22-1";
-			};
-		};
-		C2197D2D2CC6A51D00EFB12F /* XCRemoteSwiftPackageReference "MRZParser" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/appintheair/MRZParser";
-			requirement = {
-				kind = exactVersion;
-				version = 1.1.3;
+				version = "1.0.0-3";
 			};
 		};
 		C2197D452CC79A9F00EFB12F /* XCRemoteSwiftPackageReference "Swoir" */ = {
@@ -1119,14 +1407,6 @@
 			requirement = {
 				kind = exactVersion;
 				version = "1.0.0-beta.14-3";
-			};
-		};
-		C2D185CE2ED8B0560098C858 /* XCRemoteSwiftPackageReference "SwiftyTesseract" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/SwiftyTesseract/SwiftyTesseract.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 4.0.1;
 			};
 		};
 		C2F0ADA62E5F505400A9E954 /* XCRemoteSwiftPackageReference "Swoir" */ = {
@@ -1148,6 +1428,16 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		6A5E0C0C301D283300697441 /* PassportReader */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C257851D2D2AB7CD00495F11 /* XCLocalSwiftPackageReference "PassportReader" */;
+			productName = PassportReader;
+		};
+		6A5E0C0E301D283C00697441 /* Swoir */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C204E74C2EB43BF000914BDE /* XCRemoteSwiftPackageReference "Swoir" */;
+			productName = Swoir;
+		};
 		C2010D922CCA518F003AB215 /* PassportReader */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = PassportReader;
@@ -1164,11 +1454,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C204E74C2EB43BF000914BDE /* XCRemoteSwiftPackageReference "Swoir" */;
 			productName = Swoir;
-		};
-		C2197D2E2CC6A51D00EFB12F /* MRZParser */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = C2197D2D2CC6A51D00EFB12F /* XCRemoteSwiftPackageReference "MRZParser" */;
-			productName = MRZParser;
 		};
 		C2197D462CC79A9F00EFB12F /* Swoir */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -1211,11 +1496,6 @@
 		C2B12FA12EA8E1DC00641E43 /* Swoir */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Swoir;
-		};
-		C2D185CF2ED8B0560098C858 /* SwiftyTesseract */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = C2D185CE2ED8B0560098C858 /* XCRemoteSwiftPackageReference "SwiftyTesseract" */;
-			productName = SwiftyTesseract;
 		};
 		C2F0ADA72E5F505400A9E954 /* Swoir */ = {
 			isa = XCSwiftPackageProductDependency;

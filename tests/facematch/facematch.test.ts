@@ -1,12 +1,16 @@
 import {
   AppAttestModule,
   AttestationContainer,
+  AttestationType,
+  FACEMATCH_ATTESTATION_TTL_MS,
   FaceMatchMode,
   FaceMatchService,
   hashFaceprintPoseidon2,
   OID_SHA1,
   parseAppleKeyAttestation,
   parseAttestationClientData,
+  removeLegacyFaceMatchRecords,
+  removeStoredFaceMatchAttestations,
   serializeAttestation,
   type AttestationContainerJson,
   type CosineScore,
@@ -32,6 +36,15 @@ jest.mock("@zkpassport/utils", () => ({
   ...jest.requireActual("@zkpassport/utils"),
   getFacematchCircuitInputs: jest.fn().mockResolvedValue({}),
 }))
+
+const SCAN_PARAMS = {
+  appVersion: "1.2.3",
+  dg2HashNormalized: DG2_HASH_SHA256,
+  faceprint: DG2_FACEPRINT_FIXTURE,
+  cosineAvgSimilarity: 87321021 as CosineScore,
+  cosineThreshold: 75000000 as CosineScore,
+  mode: FaceMatchMode.regular,
+}
 
 describe("FaceMatch", () => {
   let facematch: FaceMatchService
@@ -60,44 +73,136 @@ describe("FaceMatch", () => {
       expect(serialized.byteLength).toBeGreaterThan(0)
     })
 
-    it("should generate a new key and request a key attestation", async () => {
-      // Get existing keyId for a given dg2Hash or generate a new one
-      const dg2Hash = DG2_HASH_SHA256
-      const keyId = await facematch.getExistingOrGenerateNewKeyId(
-        Buffer.from(dg2Hash).toString("hex"),
-      )
-
-      // Get existing key attestation or generate a new one
-      let attestation = await facematch.getExistingKeyAttestation(keyId, FaceMatchMode.regular)
-      if (!attestation) {
-        attestation = await facematch.generateKeyAttestationWithClientData(
-          keyId,
-          "1.2.3",
-          dg2Hash, // DG2 hash (reference image hash)
-          DG2_FACEPRINT_FIXTURE,
-          87321021 as CosineScore, // cosineAvgSimilarity: 0.87321021 * 1e8
-          75000000 as CosineScore, // cosineThreshold: 0.75 * 1e8
-          FaceMatchMode.regular,
-        )
+    it("writes the attestation type, faceMatch unless given", async () => {
+      const params = {
+        appVersion: "1.2.3",
+        dg2HashNormalized: DG2_HASH_SHA256,
+        faceprint: DG2_FACEPRINT_FIXTURE,
+        cosineAvgSimilarity: 87321021 as CosineScore,
+        cosineThreshold: 75000000 as CosineScore,
+        mode: FaceMatchMode.strict,
       }
-      // console.log("Attestation Container:", attestation.toJSON())
-      // displayAttestationClientData(attestation.client_data)
+      const chip = await FaceMatchService.createAttestationClientData(params)
+      expect(chip.attestationType).toBe(AttestationType.faceMatch)
+      const camera = await FaceMatchService.createAttestationClientData({
+        ...params,
+        attestationType: AttestationType.attestedId,
+      })
+      expect(camera.attestationType).toBe(AttestationType.attestedId)
+      // The circuits read it as one ENUMERATED byte after the version and app version
+      const der = serializeAttestation(camera)
+      const index = der.indexOf(0x0a, 2 + 3 + 2 + "1.2.3".length)
+      expect(Array.from(der.subarray(index, index + 3))).toEqual([0x0a, 1, 2])
+    })
 
-      // Ensure getExistingKeyId() returns the same keyId
-      const existingKeyId = await facematch.getExistingKeyId(Buffer.from(dg2Hash).toString("hex"))
-      expect(existingKeyId).toEqual(keyId)
-      // Ensure getExistingKeyAttestation() returns the same attestation
-      const existingAttestation = await facematch.getExistingKeyAttestation(
-        keyId,
-        FaceMatchMode.regular,
-      )
-      expect(existingAttestation?.toJSON()).toEqual(attestation.toJSON())
+    it("should store the attestation after attesting a scan", async () => {
+      const instanceId = Buffer.from(DG2_HASH_SHA256).toString("hex")
+      const attestation = await facematch.attestWithNewKey(instanceId, SCAN_PARAMS)
+
+      const stored = await facematch.getStoredAttestation(instanceId, FaceMatchMode.regular)
+      expect(stored?.toJSON()).toEqual(attestation.toJSON())
     })
 
     it("should fail to get a non-existing key attestation", async () => {
-      const keyId = "non-existing-key-id"
-      const attestation = await facematch.getExistingKeyAttestation(keyId, FaceMatchMode.regular)
+      const instanceId = "non-existing-instance-id"
+      const attestation = await facematch.getStoredAttestation(instanceId, FaceMatchMode.regular)
       expect(attestation).toBeNull()
+    })
+
+    it("should expire a stored key attestation past the reuse TTL", async () => {
+      const instanceId = "ttl-test-instance"
+      await facematch.attestWithNewKey(instanceId, SCAN_PARAMS)
+
+      expect(await facematch.getStoredAttestation(instanceId, FaceMatchMode.regular)).not.toBeNull()
+
+      const storageKey = `appattest.attestations.${instanceId}.${FaceMatchMode.regular}`
+      const stored = JSON.parse((await storage.getItem(storageKey))!)
+      stored.stored_at = Date.now() - FACEMATCH_ATTESTATION_TTL_MS - 1000
+      await storage.setItem(storageKey, JSON.stringify(stored))
+
+      expect(await facematch.getStoredAttestation(instanceId, FaceMatchMode.regular)).toBeNull()
+      // A camera-read ID reads its attestation with no age limit
+      expect(
+        await facematch.getStoredAttestation(instanceId, FaceMatchMode.regular, Infinity),
+      ).not.toBeNull()
+    })
+
+    it("should keep the attestation of the other mode when attesting a new scan", async () => {
+      const instanceId = "two-modes-instance"
+      const regular = await facematch.attestWithNewKey(instanceId, SCAN_PARAMS)
+      const strict = await facematch.attestWithNewKey(instanceId, {
+        ...SCAN_PARAMS,
+        mode: FaceMatchMode.strict,
+      })
+
+      const storedRegular = await facematch.getStoredAttestation(instanceId, FaceMatchMode.regular)
+      const storedStrict = await facematch.getStoredAttestation(instanceId, FaceMatchMode.strict)
+      expect(storedRegular?.toJSON()).toEqual(regular.toJSON())
+      expect(storedStrict?.toJSON()).toEqual(strict.toJSON())
+    })
+
+    it("should replace the attestation of the same mode when attesting a new scan", async () => {
+      const instanceId = "same-mode-instance"
+      await facematch.attestWithNewKey(instanceId, SCAN_PARAMS)
+      const second = await facematch.attestWithNewKey(instanceId, {
+        ...SCAN_PARAMS,
+        cosineAvgSimilarity: 91000000 as CosineScore,
+      })
+
+      const stored = await facematch.getStoredAttestation(instanceId, FaceMatchMode.regular)
+      expect(stored?.toJSON()).toEqual(second.toJSON())
+    })
+
+    it("should keep the stored attestation when attesting a new scan fails", async () => {
+      const instanceId = "keep-on-failure-instance"
+      const attestation = await facematch.attestWithNewKey(instanceId, SCAN_PARAMS)
+
+      jest.spyOn(appAttest, "attestKey").mockRejectedValueOnce(new Error("offline"))
+      await expect(facematch.attestWithNewKey(instanceId, SCAN_PARAMS)).rejects.toThrow()
+
+      const stored = await facematch.getStoredAttestation(instanceId, FaceMatchMode.regular)
+      expect(stored?.toJSON()).toEqual(attestation.toJSON())
+    })
+
+    it("should remove the stored attestations of every mode of an ID", async () => {
+      const instanceId = "remove-test-instance"
+      await facematch.attestWithNewKey(instanceId, SCAN_PARAMS)
+      await facematch.attestWithNewKey(instanceId, { ...SCAN_PARAMS, mode: FaceMatchMode.strict })
+
+      await facematch.removeStoredAttestations(instanceId)
+
+      expect(await facematch.getStoredAttestation(instanceId, FaceMatchMode.regular)).toBeNull()
+      expect(await facematch.getStoredAttestation(instanceId, FaceMatchMode.strict)).toBeNull()
+    })
+
+    it("should remove the records of older app versions and keep the current ones", async () => {
+      const instanceId = "upgraded-instance"
+      await facematch.attestWithNewKey(instanceId, SCAN_PARAMS)
+      const legacyStorageKeys = [
+        `appattest.key-ids.${instanceId}`,
+        `appattest.key-attestations-by-key-id.old-key.${FaceMatchMode.strict}`,
+        "appattest.key-attestations-by-key-id.older-key",
+      ]
+      for (const storageKey of legacyStorageKeys) await storage.setItem(storageKey, "{}")
+
+      await removeLegacyFaceMatchRecords()
+
+      for (const storageKey of legacyStorageKeys)
+        expect(await storage.getItem(storageKey)).toBeNull()
+      expect(await facematch.getStoredAttestation(instanceId, FaceMatchMode.regular)).not.toBeNull()
+    })
+
+    it("should remove the stored attestations of every deleted ID", async () => {
+      const instanceIds = ["deleted-id-1", "deleted-id-2"]
+      for (const instanceId of instanceIds) {
+        await facematch.attestWithNewKey(instanceId, SCAN_PARAMS)
+      }
+
+      await removeStoredFaceMatchAttestations([...instanceIds, "id-that-was-never-scanned"])
+
+      for (const instanceId of instanceIds) {
+        expect(await facematch.getStoredAttestation(instanceId, FaceMatchMode.regular)).toBeNull()
+      }
     })
   })
 
@@ -236,7 +341,7 @@ describe("FaceMatch", () => {
       // Check padded lengths match defaults
       expect(circuitInputs.intermediate_tbs.length).toBe(500)
       expect(circuitInputs.credential_tbs.length).toBe(1000)
-      expect(circuitInputs.auth_data.length).toBe(180)
+      expect(circuitInputs.auth_data.length).toBe(384)
       expect(circuitInputs.client_data.length).toBe(169)
       expect(circuitInputs.app_id.length).toBe(100)
 
@@ -286,6 +391,16 @@ describe("FaceMatch", () => {
   })
 
   describe("Utils", () => {
+    describe("packAndHashPoseidon2", () => {
+      it("always returns 32 bytes", async () => {
+        // About one hash in 48 starts with a zero byte
+        for (let input = 0; input < 300; input++) {
+          const hash = await packAndHashPoseidon2(new Uint8Array([input >> 8, input & 0xff]))
+          expect(hash.length).toBe(32)
+        }
+      })
+    })
+
     describe("packLeBytesIntoFields", () => {
       it("should hash to the same value after packing zero-padded bytes with different padding", async () => {
         const bytes = new Uint8Array([

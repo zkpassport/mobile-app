@@ -1,5 +1,5 @@
 /*
-Main view controller: handles camera, preview and cutout UI.
+Main view controller: handles camera and preview.
 */
 
 import AVFoundation
@@ -9,10 +9,8 @@ import Vision
 public class ViewController: UIViewController {
   // MARK: - UI objects
   var previewView: PreviewView!
-  var cutoutView: UIView!
   var numberView: UILabel!
 
-  var maskLayer = CAShapeLayer()
   // Device orientation. Updated whenever the orientation changes to a
   // different supported orientation.
   var currentOrientation = UIDeviceOrientation.portrait
@@ -34,17 +32,9 @@ public class ViewController: UIViewController {
   // Orientation of text to search for in the region of interest.
   var textOrientation = CGImagePropertyOrientation.up
 
-  // MARK: - Coordinate transforms
-  var bufferAspectRatio: Double!
-  // Transform from UI orientation to buffer orientation.
-  var uiRotationTransform = CGAffineTransform.identity
-  // Transform bottom-left coordinates to top-left.
-  var bottomToTopTransform = CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -1)
-  // Transform coordinates in ROI to global coordinates (still normalized).
-  var roiToGlobalTransform = CGAffineTransform.identity
-
-  // Vision -> AVF coordinate transform.
-  var visionToAVFTransform = CGAffineTransform.identity
+  // Defaults to the 1080p ratio so the region of interest is always computable,
+  // even when the camera could not be set up.
+  var bufferAspectRatio = 1920.0 / 1080.0
 
   // MARK: - View controller methods
 
@@ -53,24 +43,16 @@ public class ViewController: UIViewController {
 
     // Create views
     previewView = PreviewView()
-    cutoutView = UIView()
     numberView = UILabel()
     previewView.translatesAutoresizingMaskIntoConstraints = false
-    cutoutView.translatesAutoresizingMaskIntoConstraints = false
     numberView.translatesAutoresizingMaskIntoConstraints = false
 
     self.view.addSubview(previewView)
-    self.view.addSubview(cutoutView)
     self.view.addSubview(numberView)
     previewView.centerXAnchor.constraint(equalTo: view.centerXAnchor).isActive = true
     previewView.trailingAnchor.constraint(equalTo: view.trailingAnchor).isActive = true
     previewView.centerYAnchor.constraint(equalTo: view.centerYAnchor).isActive = true
     previewView.bottomAnchor.constraint(equalTo: view.bottomAnchor).isActive = true
-
-    cutoutView.centerXAnchor.constraint(equalTo: view.centerXAnchor).isActive = true
-    cutoutView.trailingAnchor.constraint(equalTo: view.trailingAnchor).isActive = true
-    cutoutView.centerYAnchor.constraint(equalTo: view.centerYAnchor).isActive = true
-    cutoutView.bottomAnchor.constraint(equalTo: view.bottomAnchor).isActive = true
 
     numberView.centerXAnchor.constraint(equalTo: view.centerXAnchor).isActive = true
     numberView.centerYAnchor.constraint(equalTo: view.centerYAnchor).isActive = true
@@ -84,24 +66,18 @@ public class ViewController: UIViewController {
     // Set up preview view.
     previewView.session = captureSession
 
-    // Set up cutout view.
-    cutoutView.backgroundColor = UIColor.gray.withAlphaComponent(0.5)
-    maskLayer.backgroundColor = UIColor.clear.cgColor
-    maskLayer.fillRule = .evenOdd
-    cutoutView.layer.mask = maskLayer
-
-    // Hide cutout view by default (subclasses can show it if needed)
-    cutoutView.isHidden = true
-
     // Starting the capture session is a blocking call. Perform setup using
     // a dedicated serial dispatch queue to prevent blocking the main thread.
     captureSessionQueue.async {
-      self.setupCamera()
+      let cameraIsRunning = self.setupCamera()
 
       // Calculate region of interest now that the camera is setup.
       DispatchQueue.main.async {
         // Figure out initial ROI.
         self.calculateRegionOfInterest()
+        if !cameraIsRunning {
+          self.cameraSetupDidFail()
+        }
       }
     }
   }
@@ -152,67 +128,51 @@ public class ViewController: UIViewController {
     regionOfInterest.origin = CGPoint(x: (1 - size.width) / 2, y: (1 - size.height) / 2)
     regionOfInterest.size = size
 
-    // ROI changed, update transform.
-    setupOrientationAndTransform()
+    updateTextOrientation()
   }
 
-  func setupOrientationAndTransform() {
-    // Recalculate the affine transform between Vision coordinates and AVF coordinates.
-
-    // Compensate for region of interest.
-    let roi = regionOfInterest
-    roiToGlobalTransform = CGAffineTransform(translationX: roi.origin.x, y: roi.origin.y).scaledBy(
-      x: roi.width, y: roi.height)
-
+  func updateTextOrientation() {
     // Compensate for orientation (buffers always come in the same orientation).
     switch currentOrientation {
     case .landscapeLeft:
       textOrientation = CGImagePropertyOrientation.up
-      uiRotationTransform = CGAffineTransform.identity
     case .landscapeRight:
       textOrientation = CGImagePropertyOrientation.down
-      uiRotationTransform = CGAffineTransform(translationX: 1, y: 1).rotated(by: CGFloat.pi)
     case .portraitUpsideDown:
       textOrientation = CGImagePropertyOrientation.left
-      uiRotationTransform = CGAffineTransform(translationX: 1, y: 0).rotated(by: CGFloat.pi / 2)
     default:  // We default everything else to .portraitUp
       textOrientation = CGImagePropertyOrientation.right
-      uiRotationTransform = CGAffineTransform(translationX: 0, y: 1).rotated(by: -CGFloat.pi / 2)
     }
-
-    // Full Vision ROI to AVF transform.
-    visionToAVFTransform = roiToGlobalTransform.concatenating(bottomToTopTransform).concatenating(
-      uiRotationTransform)
   }
 
-  func setupCamera() {
+  /// Called on the main queue when the capture session could not be started.
+  /// Subclasses report the failure to their caller.
+  func cameraSetupDidFail() {}
+
+  /// Returns true when the capture session is running.
+  func setupCamera() -> Bool {
     guard
       let captureDevice = AVCaptureDevice.default(
         .builtInWideAngleCamera, for: AVMediaType.video, position: .back)
     else {
       print("Could not create capture device.")
-      return
+      return false
     }
     self.captureDevice = captureDevice
 
-    // NOTE:
-    // Requesting 4k buffers allows recognition of smaller text but will
-    // consume more power. Use the smallest buffer size necessary to keep
-    // down battery usage.
-    if captureDevice.supportsSessionPreset(.hd4K3840x2160) {
-      captureSession.sessionPreset = AVCaptureSession.Preset.hd4K3840x2160
-      bufferAspectRatio = 3840.0 / 2160.0
-    } else {
-      captureSession.sessionPreset = AVCaptureSession.Preset.hd1920x1080
-      bufferAspectRatio = 1920.0 / 1080.0
-    }
+    // Large enough for one accurate text pass per frame; 4K frames only make each pass slower
+    captureSession.sessionPreset = AVCaptureSession.Preset.hd1920x1080
+    bufferAspectRatio = 1920.0 / 1080.0
 
     guard let deviceInput = try? AVCaptureDeviceInput(device: captureDevice) else {
       print("Could not create device input.")
-      return
+      return false
     }
     if captureSession.canAddInput(deviceInput) {
       captureSession.addInput(deviceInput)
+    } else {
+      print("Could not add device input.")
+      return false
     }
 
     // Configure video data output.
@@ -233,7 +193,7 @@ public class ViewController: UIViewController {
         videoDataOutput.connection(with: AVMediaType.video)?.preferredVideoStabilizationMode = .off
     } else {
       print("Could not add VDO output")
-      return
+      return false
     }
 
     // Set zoom and autofocus to help focus on very small text.
@@ -244,10 +204,11 @@ public class ViewController: UIViewController {
       captureDevice.unlockForConfiguration()
     } catch {
       print("Could not set zoom level due to error: \(error)")
-      return
+      return false
     }
 
     captureSession.startRunning()
+    return true
   }
 
   // MARK: - UI drawing and interaction

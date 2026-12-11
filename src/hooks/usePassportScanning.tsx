@@ -2,11 +2,11 @@ import { useState, useCallback, useRef, useEffect } from "react"
 import { Platform, AppState } from "react-native"
 import MrzScanService from "@/services/MrzScanService"
 import NfcScanService, { NfcErrorType } from "@/services/NfcScanService"
-import { PassportViewModel } from "@zkpassport/utils"
-import { createMRZReadError, createNFCScanError } from "@/lib/errorUtils"
+import { createKeyRefusedError, createMRZReadError, createNFCScanError } from "@/lib/errorUtils"
+import type { MrzInputMethod, MrzKeyField } from "@/types/Error"
 import { MRZReadErrorSubType } from "@/types/Error"
 import { waitForBiometricMessage } from "@/lib/permissions"
-import { DocumentType } from "@/types/DocumentInfo"
+import { DocumentType, IdSupport } from "@/types/DocumentInfo"
 import { createOperationTimer, OperationTimer } from "@/services/TimingService"
 import { ScanPassportNavigationStep } from "@/components/ScanPassportView"
 import { reportEvent } from "@/services/EventReportingService"
@@ -14,12 +14,14 @@ import { reportEvent } from "@/services/EventReportingService"
 interface UseScanningOptions {
   maxNfcAttempts?: number
   onMrzSuccess?: (mrz: string, documentType: string) => void
-  onNfcSuccess?: (passport: PassportViewModel, unsupportedId?: boolean) => void
+  onIdCheckStarted?: () => void
   reportError?: (error: Error, errorInfo?: any, passport?: any, mrz?: string) => Promise<boolean>
   initialStep?: ScanPassportNavigationStep
 }
 
 const MAX_NFC_ATTEMPTS = 3
+
+const ID_CHECK_TIMEOUT_MS = 15000
 
 export function usePassportScanning(options: UseScanningOptions = {}) {
   const { maxNfcAttempts = MAX_NFC_ATTEMPTS, initialStep = "CHOOSE_ID_TYPE" } = options
@@ -50,6 +52,12 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
   const mrzTimerRef = useRef<OperationTimer | null>(null)
   const nfcTimerRef = useRef<OperationTimer | null>(null)
   const manualMrzTimerRef = useRef<OperationTimer | null>(null)
+  const mrzEnteredManuallyRef = useRef(false)
+  const editedMrzFieldsRef = useRef<MrzKeyField[]>([])
+  const mrzInputMethod = (): MrzInputMethod => {
+    if (mrzEnteredManuallyRef.current) return "manual"
+    return editedMrzFieldsRef.current.length > 0 ? "camera_edited" : "camera"
+  }
 
   // Initialize onboarding timer
   const initializeOnboardingTimer = useCallback(() => {
@@ -143,6 +151,8 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
             onboardingTimerRef.current.startNestedSubOperation("nfc_scan", "time_on_step2")
           }
 
+          mrzEnteredManuallyRef.current = false
+          editedMrzFieldsRef.current = []
           reportEvent(
             "mrz_scan_succeeded",
             {
@@ -162,6 +172,8 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
           return { success: true, mrz: result.mrz, timing: mrzTiming }
         } else if (result.isCancelled) {
           return { success: false, cancelled: true, timing: mrzTiming }
+        } else if (result.isManualEntry) {
+          return { success: false, manualEntry: true, timing: mrzTiming }
         } else if (result.isTimeout) {
           // Show timeout modal
           setShowMrzTimeoutModal(true)
@@ -190,7 +202,7 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
         }
       } catch (error) {
         console.warn(error, "MRZ scan failed")
-        const mrzError = createMRZReadError(null, false, false)
+        const mrzError = createMRZReadError(null, false)
         setLastError(mrzError)
         const mrzTiming = mrzTimerRef.current?.end()
         reportEvent(
@@ -259,8 +271,12 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
           }
         }
 
+        const certificatesRequest = nfcService.current.fetchCertificates()
+
         // Scan NFC
-        const result = await nfcService.current.scanWithResult(mrzToUse)
+        const result = await nfcService.current.scanWithResult(mrzToUse, {
+          tryLookAlikes: mrzInputMethod() === "camera",
+        })
 
         // End NFC timer
         const nfcTiming = nfcTimerRef.current?.end()
@@ -268,10 +284,12 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
           nfcTiming.metadata = {
             ...nfcTiming.metadata,
             from_cache: false,
+            ...(result.keysTried ? { keys_tried: result.keysTried } : {}),
           }
         }
 
         if (result.success && result.passport) {
+          const passport = result.passport
           // End NFC chip scan and NFC scan sub-operation in onboarding timer
           if (onboardingTimerRef.current) {
             try {
@@ -287,48 +305,49 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
           const onboardingTiming = onboardingTimerRef.current?.end()
 
           setNfcAttempts(0)
-          let idSupported = false
-          if (result.passport) {
-            idSupported = await nfcService.current.IDSupported(result.passport)
-            if (!idSupported) {
-              reportEvent(
-                "unsupported_id_detected",
-                {
-                  document_type: documentType,
-                },
-                null,
-                { passport: result.passport, operationTiming: nfcTiming },
-              )
 
-              // Call success callback with unsupportedId flag
-              if (options.onNfcSuccess) {
-                options.onNfcSuccess(result.passport, true)
-              }
+          options.onIdCheckStarted?.()
+          const localSupport = nfcService.current.checkIdSupportLocally(passport)
+          // A stalled certificate download must not trap the user on the checking
+          // screen, so give up after a while and let proving re-check support.
+          const idSupport =
+            localSupport !== IdSupport.SUPPORTED
+              ? localSupport
+              : await Promise.race([
+                  certificatesRequest.then((certificates) =>
+                    nfcService.current.checkIdSupport(passport, certificates),
+                  ),
+                  new Promise<IdSupport>((resolve) =>
+                    setTimeout(() => resolve(IdSupport.UNKNOWN), ID_CHECK_TIMEOUT_MS),
+                  ),
+                ])
 
-              return {
-                success: true,
-                passport: result.passport,
-                unsupportedId: true,
-                timing: nfcTiming,
-              }
-            }
+          if (idSupport === IdSupport.UNSUPPORTED) {
+            reportEvent(
+              "unsupported_id_detected",
+              {
+                document_type: documentType,
+              },
+              null,
+              { passport, operationTiming: nfcTiming },
+            )
+
+            return { success: true, passport, idSupport, timing: nfcTiming }
           }
+
           reportEvent(
             "nfc_scan_succeeded",
             {
               duration_ms: Date.now() - nfcStartedAtMs,
               attempt_number: nfcAttempts + 1,
               document_type: documentType,
+              manual_entry: mrzEnteredManuallyRef.current,
             },
             null,
-            { passport: result.passport, operationTiming: onboardingTiming },
+            { passport, operationTiming: onboardingTiming },
           )
 
-          if (options.onNfcSuccess) {
-            options.onNfcSuccess(result.passport)
-          }
-
-          return { success: true, passport: result.passport, timing: nfcTiming }
+          return { success: true, passport, idSupport, timing: nfcTiming }
         } else {
           setNfcAttempts((prev) => prev + 1)
 
@@ -340,6 +359,9 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
                 attempt_number: nfcAttempts + 1,
                 document_type: documentType,
                 error_code: result.errorType,
+                error_class: result.errorClass,
+                phase: result.phase,
+                manual_entry: mrzEnteredManuallyRef.current,
               },
               null,
               { mrz: mrzToUse, operationTiming: nfcTiming },
@@ -362,14 +384,15 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
                 error_details: "mrz_authentication_failed",
               }
             }
-            const error = createMRZReadError(
-              mrzToUse,
-              true,
-              false,
+            const error = createKeyRefusedError({
+              inputMethod: mrzInputMethod(),
+              editedFields: editedMrzFieldsRef.current,
               documentType,
-              undefined,
-              nfcTiming,
-            )
+              keysTried: result.keysTried,
+              errorClass: result.errorClass,
+              phase: result.phase,
+              timing: nfcTiming,
+            })
             setLastError(error)
             setCurrentStep("GET_READY_TO_SCAN")
             setNfcAttempts(0)
@@ -496,6 +519,7 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
             attempt_number: nfcAttempts + 1,
             document_type: documentType,
             error_code: NfcErrorType.GENERIC_ERROR,
+            manual_entry: mrzEnteredManuallyRef.current,
           },
           null,
           { mrz: mrzToUse, operationTiming: nfcTiming },
@@ -594,6 +618,8 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
         }
       }
 
+      if (success) mrzEnteredManuallyRef.current = true
+
       if (success && onboardingTimerRef.current) {
         onboardingTimerRef.current.endSubOperation("mrz_scan")
         // Start NFC scan and time on step2
@@ -626,6 +652,9 @@ export function usePassportScanning(options: UseScanningOptions = {}) {
     // Timing functions
     startManualMrzEntry,
     endManualMrzEntry,
+    setEditedMrzFields: (fields: MrzKeyField[]) => {
+      editedMrzFieldsRef.current = fields
+    },
     // Utilities
     openNfcSettings: () => nfcService.current.goToNfcSetting(),
     setDocumentType,

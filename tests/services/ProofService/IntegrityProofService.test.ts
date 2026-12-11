@@ -52,11 +52,19 @@ describe("IntegrityProofService", () => {
       ).mockResolvedValue(null)
 
       await expect(
-        service.safeGetIntegrityCheckCircuit(PASSPORTS.john, mockCircuitManifest as any),
+        service.safeGetIntegrityCheckCircuit(
+          PASSPORTS.john,
+          mockCircuitManifest as any,
+          mockParams.registryClient,
+        ),
       ).rejects.toThrow(CircuitError)
 
       try {
-        await service.safeGetIntegrityCheckCircuit(PASSPORTS.john, mockCircuitManifest as any)
+        await service.safeGetIntegrityCheckCircuit(
+          PASSPORTS.john,
+          mockCircuitManifest as any,
+          mockParams.registryClient,
+        )
       } catch (error) {
         expect(error).toBeInstanceOf(CircuitError)
         expect((error as CircuitError).errorSubType).toBe(CircuitErrorSubType.CircuitNotFound)

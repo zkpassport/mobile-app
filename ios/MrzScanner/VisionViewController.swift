@@ -27,6 +27,8 @@ public enum MRZScanResult {
     case success(String)
     case cancelled
     case timeout
+    case cameraUnavailable
+    case manualEntry
 }
 
 // Enum to represent scanner status states
@@ -34,10 +36,6 @@ public enum ScanStatus {
     case initial        // Searching for MRZ
     case detecting      // MRZ detected, soft pulsing vibration
     case holdStill      // Position found, verifying
-    case cropped        // Camera went out of frame
-    case error          // Couldn't read document
-    case timeout        // Code not detected
-    case success        // Scan successful
 }
 
 // ID Type enum to match different document types
@@ -186,6 +184,10 @@ public struct MRZScannerView: View {
     @State private var scanStatus: ScanStatus = .initial
     @State private var progress: CGFloat = 0.0
     @State private var isTorchOn: Bool = false
+    @State private var showManualEntryLink = false
+
+    // Users in bad light think the app is stuck, so offer manual entry long before the scan timeout
+    private let manualEntryLinkDelay: Duration = .seconds(10)
 
     // Scan line animation states
     @State private var scanLineOffset: CGFloat = 0
@@ -370,36 +372,6 @@ public struct MRZScannerView: View {
                                     .foregroundColor(.white)
                             }
                         }
-                    } else if scanStatus == .cropped {
-                        // Cropped error state
-                        VStack(spacing: 12) {
-                            HStack(spacing: 0) {
-                                Text("Fit the ID ".localized(withComment: "MRZ Scanner"))
-                                    .font(.system(size: 24, weight: .semibold))
-                                    .foregroundColor(.white)
-                                Text("in the frame".localized(withComment: "MRZ Scanner"))
-                                    .font(.system(size: 24, weight: .semibold))
-                                    .foregroundStyle(
-                                        LinearGradient(
-                                            colors: [Color(red: 0.95, green: 0.86, blue: 0.69), Color(red: 0.96, green: 0.83, blue: 0.56)],
-                                            startPoint: .leading,
-                                            endPoint: .trailing
-                                        )
-                                    )
-                            }
-
-                            Spacer().frame(height: 12)
-
-                            // Error indicator
-                            HStack(spacing: 12) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.red)
-                                    .font(.system(size: 32))
-                                Text("Cropped".localized(withComment: "MRZ Scanner"))
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundColor(.white)
-                            }
-                        }
                     }
                 }
                 .frame(height: 0, alignment: .top) // Fixed height to prevent layout shifts
@@ -449,8 +421,31 @@ public struct MRZScannerView: View {
                     .padding(.trailing, 16)
                     .padding(.top, 32)
                 }
+
+                if showManualEntryLink {
+                    Button(action: {
+                        completionHandler(.manualEntry)
+                    }) {
+                        Text("Can't scan? Enter details manually".localized(withComment: "MRZ Scanner"))
+                            .font(.system(size: 14, weight: .medium))
+                            .underline()
+                            .foregroundColor(Color.white.opacity(0.9))
+                            .shadow(color: Color.black.opacity(0.5), radius: 2, x: 1, y: 1)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                    }
+                    // Starts below the tallest (two-line) positioning hint, so the two never overlap
+                    .padding(.top, 40)
+                    .transition(.opacity)
+                }
+
                 Spacer()
             }
+        }
+        .task {
+            do { try await Task.sleep(for: manualEntryLinkDelay) } catch { return }
+            withAnimation(.easeIn(duration: 0.3)) { showManualEntryLink = true }
         }
     }
 
@@ -550,32 +545,10 @@ struct MRZScanner: UIViewControllerRepresentable {
 }
 
 public class VisionViewController: ViewController {
-    var request: VNRecognizeTextRequest!
-    // Temporal string tracker (kept for backward compatibility)
-    let mrzTracker = StringTracker()
-
-    // Enhanced MRZ processor
-    private let enhancedProcessor = EnhancedMRZProcessor()
-    private var useEnhancedProcessing = MRZScanConfig.useEnhancedProcessor
-
-    // Frame throttling (similar to Android's implementation)
-    private var lastProcessingTime: TimeInterval = 0
-    private var processingFrameCount: Int = 0
-    private var isProcessing = false
-
-    // MRZ region detection using Vision
-    private var mrzDetectionRequest: VNRecognizeTextRequest?
-    private var lastDetectedMRZBounds: CGRect?
-    private var mrzDetectionConfidence: Int = 0  // Number of consecutive frames with same MRZ region
-
-    // Debug image view (similar to Android's debugImageView)
-    private var debugImageView: UIImageView?
-    private var debugContainerView: UIView?
-    private var isDebugViewVisible = false
-
-    // Progress indicator for MRZ scanning
-    private var progressLabel: UILabel?
-    private var progressContainerView: UIView?
+    // Only used on the camera frame queue
+    private let consensus = MRZConsensus()
+    private var mrzFound = false
+    private var framesWithoutMRZ = 0
 
     // Hint system for guiding user camera positioning
     private var hintLabel: UILabel?
@@ -605,37 +578,11 @@ public class VisionViewController: ViewController {
     private var hapticTimer: Timer?
     private let feedbackGenerator = UIImpactFeedbackGenerator(style: .light)
 
-    // MARK: - Detection tracking
-    private var detectingFrameCount = 0
-    private let detectingThreshold = 10 // Frames needed to trigger "detecting" state (increased for stability)
-    private var lastDetectionTime: Date?
-    private let detectionTimeoutSeconds: TimeInterval = 10.0
-
-    // MARK: - Hold still tracking
-    private var holdStillStartTime: Date?
-    private let holdStillDuration: TimeInterval = 3.0
-    private var holdStillFrameCount = 0
-    private let holdStillThreshold = 15 // Consecutive frames needed to maintain holdStill state
-
-    // MARK: - Stability tracking (prevent rapid state changes)
-    private var noDetectionFrameCount = 0
-    private let noDetectionThreshold = 20 // Frames without detection before transitioning to cropped
-
     // MARK: - Scan Timeout
     private var scanTimeoutTimer: Timer?
     private let scanTimeoutDuration: TimeInterval = 60.0 // 60 seconds
 
     public override func viewDidLoad() {
-        // Initialize enhanced processor if enabled
-        if useEnhancedProcessing {
-            enhancedProcessor.initialize()
-            setupEnhancedProcessing()
-            setupMRZDetection()
-        } else {
-            // Set up vision request for legacy processing
-            request = VNRecognizeTextRequest(completionHandler: recognizeTextHandler)
-        }
-
         super.viewDidLoad()
 
         // Setup MRZ text overlay
@@ -643,6 +590,12 @@ public class VisionViewController: ViewController {
 
         // Start 60-second timeout timer
         startScanTimeout()
+    }
+
+    override func cameraSetupDidFail() {
+        cancelScanTimeout()
+        stopHapticFeedback()
+        completionHandler?(.cameraUnavailable)
     }
 
     // MARK: - Scan Timeout Methods
@@ -680,7 +633,7 @@ public class VisionViewController: ViewController {
 
     // MARK: - Region of Interest Override
     override func calculateRegionOfInterest() {
-        // Position ROI inside the corner brackets (no visual cutout, just for OCR processing)
+        // Position ROI inside the corner brackets (no visual cutout, only used for the hints)
         let desiredHeightRatio: CGFloat
         let desiredWidthRatio: CGFloat
         let maxPortraitWidth: CGFloat
@@ -717,13 +670,10 @@ public class VisionViewController: ViewController {
         regionOfInterest.origin = CGPoint(x: (1 - size.width) / 2, y: yPosition)
         regionOfInterest.size = size
 
-        // ROI changed, update transform
-        setupOrientationAndTransform()
+        updateTextOrientation()
 
         // Update MRZ overlay guide rect with new ROI
         updateMRZOverlayGuideRect()
-
-        // Note: We don't call updateCutout() because cutoutView is hidden
     }
 
     public override func viewWillDisappear(_ animated: Bool) {
@@ -770,14 +720,6 @@ public class VisionViewController: ViewController {
         feedbackGenerator.impactOccurred(intensity: 0.7)
     }
 
-    private func triggerErrorHaptic() {
-        // Double short vibration for error
-        feedbackGenerator.impactOccurred(intensity: 1.0)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            self?.feedbackGenerator.impactOccurred(intensity: 1.0)
-        }
-    }
-
     private func stopHapticFeedback() {
         hapticTimer?.invalidate()
         hapticTimer = nil
@@ -789,51 +731,18 @@ public class VisionViewController: ViewController {
         switch newStatus {
         case .initial:
             stopHapticFeedback()
-            detectingFrameCount = 0
-            lastDetectionTime = nil
-            holdStillStartTime = nil
-            holdStillFrameCount = 0
-            noDetectionFrameCount = 0
 
         case .detecting:
             if oldStatus != .detecting {
                 startDetectingHaptics()
-                lastDetectionTime = Date()
             }
-            noDetectionFrameCount = 0
 
         case .holdStill:
             if oldStatus != .holdStill {
                 stopHapticFeedback()
                 triggerHoldStillHaptic()
-                holdStillStartTime = Date()
-                holdStillFrameCount = 0
             }
-            noDetectionFrameCount = 0
-
-        case .cropped, .error:
-            stopHapticFeedback()
-            triggerErrorHaptic()
-            holdStillFrameCount = 0
-
-        case .timeout:
-            stopHapticFeedback()
-            holdStillFrameCount = 0
-            DispatchQueue.main.async {
-                // Notify timeout
-            }
-
-        case .success:
-            stopHapticFeedback()
         }
-
-        // Setup debug view if enabled
-        if MRZScanConfig.showDebugImageView {
-            setupDebugImageView()
-        }
-
-        // Setup progress indicator
-        setupProgressIndicator()
 
         // Setup hint label
         setupHintLabel()
@@ -928,87 +837,6 @@ public class VisionViewController: ViewController {
             print("  - Guide rect: \(guideRect)")
             print("  - View bounds: \(view.bounds)")
             print("  - Safe area: top=\(safeAreaTop), bottom=\(safeAreaBottom)")
-        }
-    }
-
-    // MARK: - Progress Indicator
-
-    private func setupProgressIndicator() {
-        // Create container with semi-transparent background
-        let container = UIView()
-        container.backgroundColor = UIColor.black.withAlphaComponent(0.7)
-        container.layer.cornerRadius = 12
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.alpha = 0  // Start hidden
-
-        // Create progress label
-        let label = UILabel()
-        label.textColor = .white
-        label.font = .systemFont(ofSize: 16, weight: .semibold)
-        label.textAlignment = .center
-        label.text = "Scanning...".localized(withComment: "MRZ Scanner")
-        label.translatesAutoresizingMaskIntoConstraints = false
-
-        container.addSubview(label)
-        view.addSubview(container)
-
-        // Constraints for container (bottom center, above the cutout)
-        NSLayoutConstraint.activate([
-            container.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            container.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -20),
-            container.widthAnchor.constraint(greaterThanOrEqualToConstant: 150),
-            container.heightAnchor.constraint(equalToConstant: 44)
-        ])
-
-        // Constraints for label
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
-            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
-            label.centerYAnchor.constraint(equalTo: container.centerYAnchor)
-        ])
-
-        self.progressLabel = label
-        self.progressContainerView = container
-    }
-
-    private func updateProgress(current: Int, required: Int) {
-        guard let label = progressLabel, let container = progressContainerView else { return }
-
-        if required > 0 && current > 0 {
-            let percentage = min(100, Int((Float(current) / Float(required)) * 100))
-            if percentage == 100 {
-                label.text = "Nearly there...".localized(withComment: "MRZ Scanner")
-            } else {
-                label.text = String(format: "Scanning: %d%%".localized(withComment: "MRZ Scanner"), percentage)
-            }
-
-            // Show the container with animation if hidden
-            if container.alpha == 0 {
-                UIView.animate(withDuration: 0.2) {
-                    container.alpha = 1
-                }
-            }
-
-            // Change color based on progress
-            if percentage >= 75 {
-                label.textColor = UIColor.green
-            } else {
-                label.textColor = UIColor.white
-            }
-        } else {
-            // Hide when no progress
-            if container.alpha == 1 {
-                UIView.animate(withDuration: 0.2) {
-                    container.alpha = 0
-                }
-            }
-        }
-    }
-
-    private func hideProgress() {
-        guard let container = progressContainerView else { return }
-        UIView.animate(withDuration: 0.3) {
-            container.alpha = 0
         }
     }
 
@@ -1164,198 +992,6 @@ public class VisionViewController: ViewController {
         }
     }
 
-    // MARK: - MRZ Region Detection
-
-    private func setupMRZDetection() {
-        // Setup a fast Vision request just for detecting MRZ region
-        mrzDetectionRequest = VNRecognizeTextRequest { [weak self] request, error in
-            // Results handled in detectMRZRegion method
-        }
-        mrzDetectionRequest?.recognitionLevel = .fast
-        mrzDetectionRequest?.usesLanguageCorrection = false
-        mrzDetectionRequest?.recognitionLanguages = ["en-US"]
-    }
-
-    /// Detect MRZ region using Vision on raw pixel buffer (for correct UI coordinates)
-    private func detectMRZRegionFromBuffer(_ pixelBuffer: CVPixelBuffer, completion: @escaping (CGRect?) -> Void) {
-        let request = VNRecognizeTextRequest { [weak self] request, error in
-            guard let self = self,
-                  let observations = request.results as? [VNRecognizedTextObservation] else {
-                completion(nil)
-                return
-            }
-
-            // Collect bounding boxes for UI display
-            var redBoxes = [CGRect]()   // Non-MRZ text
-            var greenBoxes = [CGRect]() // MRZ-like text
-
-            let bufferSize = CGSize(
-                width: CGFloat(CVPixelBufferGetWidth(pixelBuffer)),
-                height: CGFloat(CVPixelBufferGetHeight(pixelBuffer))
-            )
-
-            // Find MRZ-like text regions
-            let mrzCandidates = self.findMRZCandidates(
-                in: observations,
-                imageSize: bufferSize,
-                mrzBoxes: &greenBoxes,
-                otherBoxes: &redBoxes
-            )
-
-            // Disabled filtering for green boxes and red boxes as the unlikely to be MRZ boxes
-            // can be used as visual clues for the user (i.e. they should move their camera so they are not visible anymore)
-            // Filter green boxes to only show those with similar widths (MRZ lines should be same width)
-            //let filteredGreenBoxes = self.filterBoxesBySimilarWidth(greenBoxes)
-
-            // Filter red boxes to only show those at least 50% of the ROI width
-            // let roiWidth = self.regionOfInterest.width
-            // let filteredRedBoxes = redBoxes.filter { $0.width >= roiWidth * 0.5 }
-
-            // Draw bounding boxes on UI
-            // Use full-image transform (no ROI scaling) since we detect on full buffer
-            // self.showFullImageBoxes(boxGroups: [
-            //     (color: UIColor.red.cgColor, boxes: filteredRedBoxes),
-            //     (color: UIColor.green.cgColor, boxes: filteredGreenBoxes)
-            // ])
-
-            // Analyze box positions and show hints to guide user
-            self.analyzeBoxPositionsAndShowHint(greenBoxes: greenBoxes, redBoxes: redBoxes)
-
-            if let mrzBounds = mrzCandidates {
-                // Update detection confidence
-                if let lastBounds = self.lastDetectedMRZBounds,
-                   self.boundsAreSimilar(lastBounds, mrzBounds) {
-                    self.mrzDetectionConfidence += 1
-                } else {
-                    self.mrzDetectionConfidence = 1
-                }
-                self.lastDetectedMRZBounds = mrzBounds
-
-                if MRZScanConfig.enableDebugLogging {
-                    print("VisionViewController: MRZ region detected at \(mrzBounds), confidence: \(self.mrzDetectionConfidence)")
-                }
-
-                completion(mrzBounds)
-            } else {
-                self.mrzDetectionConfidence = 0
-                completion(nil)
-            }
-        }
-
-        request.recognitionLevel = .fast
-        request.usesLanguageCorrection = false
-
-        // Use textOrientation - this is the key! Same as legacy code
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: textOrientation, options: [:])
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                try handler.perform([request])
-            } catch {
-                if MRZScanConfig.enableDebugLogging {
-                    print("VisionViewController: MRZ detection failed: \(error)")
-                }
-                completion(nil)
-            }
-        }
-    }
-
-    /// Detect MRZ region from UIImage (for cropping - no UI drawing)
-    private func detectMRZRegion(in image: UIImage, completion: @escaping (CGRect?) -> Void) {
-        guard let cgImage = image.cgImage else {
-            completion(nil)
-            return
-        }
-
-        let request = VNRecognizeTextRequest { [weak self] request, error in
-            guard let self = self,
-                  let observations = request.results as? [VNRecognizedTextObservation] else {
-                completion(nil)
-                return
-            }
-
-            var mrzBoxes = [CGRect]()
-            var otherBoxes = [CGRect]()
-
-            let mrzCandidates = self.findMRZCandidates(
-                in: observations,
-                imageSize: image.size,
-                mrzBoxes: &mrzBoxes,
-                otherBoxes: &otherBoxes
-            )
-
-            completion(mrzCandidates)
-        }
-
-        request.recognitionLevel = .fast
-        request.usesLanguageCorrection = false
-
-        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                try handler.perform([request])
-            } catch {
-                if MRZScanConfig.enableDebugLogging {
-                    print("VisionViewController: MRZ detection failed: \(error)")
-                }
-                completion(nil)
-            }
-        }
-    }
-
-    /// Find MRZ candidate regions from Vision observations
-    private func findMRZCandidates(
-        in observations: [VNRecognizedTextObservation],
-        imageSize: CGSize,
-        mrzBoxes: inout [CGRect],
-        otherBoxes: inout [CGRect]
-    ) -> CGRect? {
-        // Filter for lines that look like MRZ
-        var mrzLines: [(text: String, bounds: CGRect)] = []
-
-        for observation in observations {
-            guard let candidate = observation.topCandidates(1).first else { continue }
-
-            let text = candidate.string
-                .uppercased()
-                .replacingOccurrences(of: " ", with: "")
-
-            // Check if this looks like an MRZ line
-            if isMRZLikeLine(text) {
-                // Vision coordinates (bottom-left origin, normalized)
-                let bounds = observation.boundingBox
-                debug(message: "MRZ-like text detected: \(text) at \(bounds)")
-                mrzLines.append((text: text, bounds: bounds))
-                mrzBoxes.append(bounds)
-            } else {
-                // Other detected text
-                otherBoxes.append(observation.boundingBox)
-            }
-        }
-
-        guard !mrzLines.isEmpty else { return nil }
-
-        // Sort by Y position (bottom to top in Vision coordinates)
-        mrzLines.sort { $0.bounds.origin.y < $1.bounds.origin.y }
-
-        // Try to find TD3 (2 lines) or TD1 (3 lines) MRZ
-        if let mrzBounds = findMRZGroup(from: mrzLines, expectedLines: 2, lineLength: 44) {
-            return mrzBounds
-        }
-
-        if let mrzBounds = findMRZGroup(from: mrzLines, expectedLines: 3, lineLength: 30) {
-            return mrzBounds
-        }
-
-        // Fallback: return bounds of all MRZ-like lines
-        if mrzLines.count >= 2 {
-            return combineBounds(mrzLines.map { $0.bounds })
-        }
-
-        return nil
-    }
-
     /// Check if a text line looks like MRZ
     private func isMRZLikeLine(_ text: String) -> Bool {
         // MRZ lines are 30 chars (TD1) or 44 chars (TD3)
@@ -1379,679 +1015,73 @@ public class VisionViewController: ViewController {
         return hasDocType || hasFillers
     }
 
-    /// Find a group of MRZ lines with expected count and length
-    private func findMRZGroup(from lines: [(text: String, bounds: CGRect)], expectedLines: Int, lineLength: Int) -> CGRect? {
-        let tolerance = 4  // Allow some length variation
-
-        let matchingLines = lines.filter { line in
-            abs(line.text.count - lineLength) <= tolerance
-        }
-
-        guard matchingLines.count >= expectedLines else { return nil }
-
-        // Find consecutive lines that are close together vertically
-        var bestGroup: [(text: String, bounds: CGRect)] = []
-
-        for i in 0..<matchingLines.count {
-            var group = [matchingLines[i]]
-
-            for j in (i + 1)..<matchingLines.count {
-                let prevBounds = group.last!.bounds
-                let currBounds = matchingLines[j].bounds
-
-                // Check if lines are close vertically (within reasonable MRZ line spacing)
-                let verticalGap = abs(currBounds.origin.y - (prevBounds.origin.y + prevBounds.height))
-                let expectedGap = prevBounds.height * 0.5  // Lines should be close
-
-                if verticalGap < expectedGap * 3 {
-                    group.append(matchingLines[j])
-                }
-
-                if group.count >= expectedLines {
-                    break
-                }
-            }
-
-            if group.count >= expectedLines && group.count > bestGroup.count {
-                bestGroup = Array(group.prefix(expectedLines))
-            }
-        }
-
-        guard bestGroup.count >= expectedLines else { return nil }
-
-        return combineBounds(bestGroup.map { $0.bounds })
-    }
-
-    /// Combine multiple bounding boxes into one
-    private func combineBounds(_ bounds: [CGRect]) -> CGRect? {
-        guard !bounds.isEmpty else { return nil }
-
-        var minX = bounds[0].minX
-        var minY = bounds[0].minY
-        var maxX = bounds[0].maxX
-        var maxY = bounds[0].maxY
-
-        for rect in bounds.dropFirst() {
-            minX = min(minX, rect.minX)
-            minY = min(minY, rect.minY)
-            maxX = max(maxX, rect.maxX)
-            maxY = max(maxY, rect.maxY)
-        }
-
-        // Add some padding (10% on each side)
-        let width = maxX - minX
-        let height = maxY - minY
-        let paddingX = width * 0.1
-        let paddingY = height * 0.2
-
-        return CGRect(
-            x: max(0, minX - paddingX),
-            y: max(0, minY - paddingY),
-            width: min(1.0, width + paddingX * 2),
-            height: min(1.0, height + paddingY * 2)
-        )
-    }
-
-    /// Check if two bounds are similar (for confidence tracking)
-    private func boundsAreSimilar(_ a: CGRect, _ b: CGRect, tolerance: CGFloat = 0.1) -> Bool {
-        return abs(a.origin.x - b.origin.x) < tolerance &&
-               abs(a.origin.y - b.origin.y) < tolerance &&
-               abs(a.width - b.width) < tolerance &&
-               abs(a.height - b.height) < tolerance
-    }
-
-    /// Filter boxes to only include those with similar widths, prioritizing widest boxes
-    /// MRZ lines should all have the same width, so this filters out non-MRZ detections
-    private func filterBoxesBySimilarWidth(_ boxes: [CGRect], widthTolerance: CGFloat = 0.15) -> [CGRect] {
-        guard boxes.count > 1 else { return boxes }
-
-        // Find the maximum width (MRZ should take most of the cropped region)
-        let maxWidth = boxes.map { $0.width }.max() ?? 0
-
-        // Filter to keep only boxes within tolerance of the max width
-        let minAcceptableWidth = maxWidth * (1.0 - widthTolerance)
-
-        let filteredBoxes = boxes.filter { box in
-            box.width >= minAcceptableWidth
-        }
-
-        if MRZScanConfig.enableDebugLogging && filteredBoxes.count != boxes.count {
-            print("VisionViewController: Filtered \(boxes.count - filteredBoxes.count) boxes with different widths (maxWidth: \(maxWidth), threshold: \(minAcceptableWidth))")
-        }
-
-        return filteredBoxes
-    }
-
-    // MARK: - Debug Image View
-
-    private func setupDebugImageView() {
-        // Create container with semi-transparent background
-        let container = UIView()
-        container.backgroundColor = UIColor.black.withAlphaComponent(0.7)
-        container.layer.cornerRadius = 8
-        container.layer.borderWidth = 1
-        container.layer.borderColor = UIColor.green.cgColor
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.isHidden = !MRZScanConfig.showDebugImageView
-
-        // Create image view
-        let imageView = UIImageView()
-        imageView.contentMode = .scaleAspectFit
-        imageView.backgroundColor = .clear
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-
-        // Create label
-        let label = UILabel()
-        label.text = "OCR Input"
-        label.textColor = .green
-        label.font = .systemFont(ofSize: 10, weight: .medium)
-        label.translatesAutoresizingMaskIntoConstraints = false
-
-        container.addSubview(imageView)
-        container.addSubview(label)
-        view.addSubview(container)
-
-        // Constraints for container (bottom-left corner)
-        NSLayoutConstraint.activate([
-            container.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            container.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -80),
-            container.widthAnchor.constraint(equalToConstant: 160),
-            container.heightAnchor.constraint(equalToConstant: 120)
-        ])
-
-        // Constraints for label
-        NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: container.topAnchor, constant: 4),
-            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8)
-        ])
-
-        // Constraints for image view
-        NSLayoutConstraint.activate([
-            imageView.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 4),
-            imageView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 4),
-            imageView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -4),
-            imageView.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -4)
-        ])
-
-        // Add tap gesture to toggle visibility
-        let tapGesture = UITapGestureRecognizer(target: self, action: #selector(toggleDebugView))
-        container.addGestureRecognizer(tapGesture)
-        container.isUserInteractionEnabled = true
-
-        self.debugImageView = imageView
-        self.debugContainerView = container
-        self.isDebugViewVisible = true
-
-        if MRZScanConfig.enableDebugLogging {
-            print("VisionViewController: Debug image view setup complete")
-        }
-    }
-
-    @objc private func toggleDebugView() {
-        isDebugViewVisible.toggle()
-        UIView.animate(withDuration: 0.2) {
-            self.debugContainerView?.alpha = self.isDebugViewVisible ? 1.0 : 0.3
-        }
-    }
-
-    private func showDebugImage(_ image: UIImage) {
-        guard MRZScanConfig.showDebugImageView else { return }
-
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, let imageView = self.debugImageView else { return }
-
-            // Scale image for display using config values
-            let maxDimension = MRZScanConfig.debugImageMaxSize
-            let maxScale = MRZScanConfig.debugImageScale
-            let scale = min(
-                maxDimension / image.size.width,
-                maxDimension / image.size.height,
-                maxScale
-            )
-
-            let scaledSize = CGSize(
-                width: max(image.size.width * scale, 1),
-                height: max(image.size.height * scale, 1)
-            )
-
-            UIGraphicsBeginImageContextWithOptions(scaledSize, false, 0)
-            image.draw(in: CGRect(origin: .zero, size: scaledSize))
-            let scaledImage = UIGraphicsGetImageFromCurrentImageContext()
-            UIGraphicsEndImageContext()
-
-            imageView.image = scaledImage
-
-            if MRZScanConfig.enableDebugLogging && self.processingFrameCount % 30 == 0 {
-                print("VisionViewController: Debug image updated \(Int(scaledSize.width))x\(Int(scaledSize.height))")
-            }
-        }
-    }
-
-    private func imageOrientationFromCGOrientation(_ cgOrientation: CGImagePropertyOrientation) -> UIImage.Orientation {
-        switch cgOrientation {
-        case .up:
-            return .up
-        case .upMirrored:
-            return .upMirrored
-        case .down:
-            return .down
-        case .downMirrored:
-            return .downMirrored
-        case .left:
-            return .left
-        case .leftMirrored:
-            return .leftMirrored
-        case .right:
-            return .right
-        case .rightMirrored:
-            return .rightMirrored
-        }
-    }
-
-
     // MARK: - Text recognition
-
-    // Vision recognition handler.
-    func recognizeTextHandler(request: VNRequest, error: Error?) {
-        var redBoxes = [CGRect]()  // Shows all recognized text lines
-        var greenBoxes = [CGRect]()  // Shows words that might be serials
-        var codes = [String]()
-
-        guard let results = request.results as? [VNRecognizedTextObservation] else {
-            handleNoDetection()
-            return
-        }
-
-        let maximumCandidates = 1
-        for visionResult in results {
-            guard let candidate = visionResult.topCandidates(maximumCandidates).first else { continue }
-
-            var numberIsSubstring = true
-
-            let candidateFormatted = candidate.string.replacingOccurrences(of: " ", with: "")
-
-            if let result = candidateFormatted.checkMrz() {
-                if result != "nil" {
-                    codes.append(result)
-                    numberIsSubstring = false
-
-                    greenBoxes.append(visionResult.boundingBox)
-                }
-            }
-
-            if numberIsSubstring {
-                redBoxes.append(visionResult.boundingBox)
-            }
-
-        }
-
-        // Update state based on detection
-        if codes.isEmpty {
-            handleNoDetection()
-        } else {
-            handleDetection()
-        }
-
-        // Log any found numbers.
-        mrzTracker.logFrame(strings: codes)
-        // Hide character detection boxes for cleaner UI
-        // show(boxGroups: [
-        //     (color: UIColor.red.cgColor, boxes: redBoxes),
-        //     (color: UIColor.green.cgColor, boxes: greenBoxes),
-        // ])
-
-        // Check if we have any temporally stable numbers.
-        if let sureNumber = mrzTracker.getStableString() {
-            // Increment hold still frame count
-            holdStillFrameCount += 1
-
-            // Transition to holdStill state only after threshold
-            if scanStatus != .holdStill && scanStatus != .success && holdStillFrameCount >= holdStillThreshold {
-                DispatchQueue.main.async {
-                    self.scanStatus = .holdStill
-                }
-            }
-
-            // Check if we've held still long enough
-            if scanStatus == .holdStill, let startTime = holdStillStartTime {
-                let elapsed = Date().timeIntervalSince(startTime)
-                if elapsed >= holdStillDuration {
-                    showString(string: sureNumber)
-                    mrzTracker.reset(string: sureNumber)
-
-                    // Cancel timeout timer on success
-                    cancelScanTimeout()
-
-                    DispatchQueue.main.async {
-                        self.scanStatus = .success
-                        self.completionHandler?(.success(sureNumber))
-                    }
-                }
-            }
-        } else {
-            // No stable string - reset hold still counter
-            holdStillFrameCount = 0
-        }
-    }
-
-    // MARK: - Detection State Helpers
-
-    private func handleDetection() {
-        lastDetectionTime = Date()
-
-        // Reset no-detection counter since we're detecting
-        noDetectionFrameCount = 0
-
-        // Increment detection count
-        detectingFrameCount += 1
-
-        // Transition to detecting state after threshold
-        if detectingFrameCount >= detectingThreshold && scanStatus == .initial {
-            DispatchQueue.main.async {
-                self.scanStatus = .detecting
-            }
-        } else if scanStatus == .cropped && detectingFrameCount >= detectingThreshold {
-            // Only transition back from cropped after stable detection
-            DispatchQueue.main.async {
-                self.scanStatus = .detecting
-            }
-        }
-    }
-
-    private func handleNoDetection() {
-        // Increment no-detection counter
-        noDetectionFrameCount += 1
-
-        // Check if we've gone too long without detection (timeout)
-        if let lastTime = lastDetectionTime {
-            let elapsed = Date().timeIntervalSince(lastTime)
-            if elapsed > detectionTimeoutSeconds && scanStatus != .initial {
-                DispatchQueue.main.async {
-                    self.scanStatus = .timeout
-                }
-                return
-            }
-        }
-
-        // Only transition to cropped after sustained no-detection
-        if (scanStatus == .detecting || scanStatus == .holdStill) && noDetectionFrameCount >= noDetectionThreshold {
-            DispatchQueue.main.async {
-                self.scanStatus = .cropped
-            }
-            detectingFrameCount = 0
-            holdStillStartTime = nil
-            holdStillFrameCount = 0
-        }
-    }
 
     public override func captureOutput(
         _ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
         from connection: AVCaptureConnection
     ) {
-        if useEnhancedProcessing {
-            // Use enhanced MRZ processing
-            processWithEnhancedMRZ(sampleBuffer: sampleBuffer)
-        } else {
-            // Use legacy Vision processing
-            if let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
-                // Configure for running in real-time.
-                request.recognitionLevel = .fast
-                // Language correction won't help recognizing phone numbers. It also
-                // makes recognition slower.
-                request.usesLanguageCorrection = false
-                // Only run on the region of interest for maximum speed.
-                request.regionOfInterest = regionOfInterest
+        guard !mrzFound, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
-                let requestHandler = VNImageRequestHandler(
-                    cvPixelBuffer: pixelBuffer, orientation: textOrientation, options: [:])
-                do {
-                    try requestHandler.perform([request])
-                } catch {
-                    print(error)
-                }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try? VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: textOrientation, options: [:]).perform([request])
+        readMRZ(from: request.results ?? [])
+    }
+
+    private func readMRZ(from observations: [VNRecognizedTextObservation]) {
+        // Vision measures from the bottom, so the top line has the highest position
+        let readLines = observations
+            .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+            .compactMap { observation in observation.topCandidates(1).first.map { (text: $0.string, box: observation.boundingBox) } }
+
+        var mrzLines: [String] = [], mrzBoxes: [CGRect] = [], otherBoxes: [CGRect] = []
+        for line in readLines {
+            let text = line.text.uppercased().replacingOccurrences(of: " ", with: "")
+            if isMRZLikeLine(text) {
+                mrzLines.append(text)
+                mrzBoxes.append(line.box)
+            } else {
+                otherBoxes.append(line.box)
             }
         }
-    }
+        analyzeBoxPositionsAndShowHint(greenBoxes: mrzBoxes, redBoxes: otherBoxes)
 
-    // MARK: - Bounding box drawing
-
-    // Draw a box on screen. Must be called from main queue.
-    var boxLayer = [CAShapeLayer]()
-    func draw(rect: CGRect, color: CGColor) {
-        let layer = CAShapeLayer()
-        layer.opacity = 0.5
-        layer.borderColor = color
-        layer.borderWidth = 1
-        layer.frame = rect
-        boxLayer.append(layer)
-        previewView.videoPreviewLayer.insertSublayer(layer, at: 1)
-    }
-
-    // Remove all drawn boxes. Must be called on main queue.
-    func removeBoxes() {
-        for layer in boxLayer {
-            layer.removeFromSuperlayer()
-        }
-        boxLayer.removeAll()
-    }
-
-    typealias ColoredBoxGroup = (color: CGColor, boxes: [CGRect])
-
-    // Draws groups of colored boxes.
-    func show(boxGroups: [ColoredBoxGroup]) {
-        DispatchQueue.main.async {
-            let layer = self.previewView.videoPreviewLayer
-            self.removeBoxes()
-            for boxGroup in boxGroups {
-                let color = boxGroup.color
-                for box in boxGroup.boxes {
-                    let rect = layer.layerRectConverted(
-                        fromMetadataOutputRect: box.applying(self.visionToAVFTransform))
-                    self.draw(rect: rect, color: color)
-                }
-            }
-        }
-    }
-
-    // Draws boxes for full-image Vision detection (no ROI scaling)
-    // Only shows boxes that fall within the region of interest
-    func showFullImageBoxes(boxGroups: [ColoredBoxGroup]) {
-        DispatchQueue.main.async {
-            let layer = self.previewView.videoPreviewLayer
-            self.removeBoxes()
-
-            // Transform without ROI scaling - just bottom-to-top flip and rotation
-            let fullImageTransform = self.bottomToTopTransform.concatenating(self.uiRotationTransform)
-
-            // Get the ROI for filtering (in Vision coordinates - bottom-left origin)
-            let roi = self.regionOfInterest
-
-            for boxGroup in boxGroups {
-                let color = boxGroup.color
-                for box in boxGroup.boxes {
-                    // Only draw boxes that intersect with the region of interest
-                    if box.intersects(roi) {
-                        let rect = layer.layerRectConverted(
-                            fromMetadataOutputRect: box.applying(fullImageTransform))
-                        self.draw(rect: rect, color: color)
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Enhanced MRZ Processing
-
-    private func setupEnhancedProcessing() {
-        // Enhanced processor is already initialized in viewDidLoad
-    }
-
-    private func processWithEnhancedMRZ(sampleBuffer: CMSampleBuffer) {
-        // Skip if already processing
-        guard !isProcessing else { return }
-
-        let currentTime = CACurrentMediaTime()
-
-        // Time-based frame limiting (similar to Android's minProcessingIntervalMs)
-        if MRZScanConfig.minProcessingIntervalMs > 0 {
-            let timeSinceLastProcessing = currentTime - lastProcessingTime
-            if timeSinceLastProcessing < MRZScanConfig.minProcessingIntervalMs {
-                return  // Skip this frame
-            }
-        }
-
-        // Frame skipping (similar to Android's frameSkipCount)
-        if MRZScanConfig.frameSkipCount > 0 {
-            if processingFrameCount % (MRZScanConfig.frameSkipCount + 1) != 0 {
-                processingFrameCount += 1
-                return  // Skip this frame
-            }
-        }
-
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-
-        // Mark as processing and update timing
-        isProcessing = true
-        processingFrameCount += 1
-        lastProcessingTime = currentTime
-
-        if MRZScanConfig.enableDebugLogging && processingFrameCount % 10 == 0 {
-            print("VisionViewController: Analyzing frame \(processingFrameCount)")
-        }
-
-        // Convert pixel buffer to UIImage with correct orientation
-        // Camera buffer always comes in landscape, we need to apply the correct orientation
-        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-        let context = CIContext()
-        guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else {
-            isProcessing = false
+        guard !mrzLines.isEmpty else {
+            // Reads of a document that is gone must not be voted with the next document
+            framesWithoutMRZ += 1
+            if framesWithoutMRZ == 3 { consensus.reset() }
             return
         }
+        framesWithoutMRZ = 0
 
-        // Apply orientation based on textOrientation (which accounts for device orientation)
-        // textOrientation is set to .right for portrait mode, meaning rotate 90° clockwise
-        let orientedImage = UIImage(cgImage: cgImage, scale: 1.0, orientation: imageOrientationFromCGOrientation(textOrientation))
-
-        // Normalize orientation first
-        let normalizedImage = normalizeImageOrientation(orientedImage)
-
-        // Use Vision to detect MRZ region if enabled, otherwise use fixed ROI
-        if MRZScanConfig.enableVisionMRZDetection {
-            // Run Vision on raw buffer for UI bounding boxes (uses textOrientation for correct coords)
-            detectMRZRegionFromBuffer(pixelBuffer) { _ in
-                // UI boxes are drawn inside detectMRZRegionFromBuffer
-            }
-
-            // Run Vision on normalized image for cropping
-            detectMRZRegion(in: normalizedImage) { [weak self] mrzBounds in
-                guard let self = self else { return }
-
-                let croppedImage: UIImage
-
-                if let mrzBounds = mrzBounds {
-                    // Crop to detected MRZ region
-                    croppedImage = self.cropToNormalizedBounds(normalizedImage, bounds: mrzBounds)
-
-                    if MRZScanConfig.enableDebugLogging {
-                        print("VisionViewController: Using Vision-detected MRZ region")
-                    }
-                } else {
-                    // Fallback to fixed region of interest
-                    croppedImage = self.cropToRegionOfInterest(orientedImage)
-
-                    if MRZScanConfig.enableDebugLogging {
-                        print("VisionViewController: No MRZ detected, using fixed ROI")
-                    }
-                }
-
-                // Process with enhanced processor
-                self.enhancedProcessor.processImage(croppedImage, callback: self) { [weak self] processedImage in
-                    // Mark processing as complete
-                    self?.isProcessing = false
-
-                    // Show processed image in debug view
-                    if MRZScanConfig.showDebugImageView {
-                        self?.showDebugImage(processedImage)
-                    }
-                }
-            }
+        let texts = readLines.map(\.text)
+        if let mrz = consensus.offer(texts) {
+            mrzFound = true
+            onMRZExtracted(mrz)
         } else {
-            // Use fixed region of interest (faster, no Vision detection overhead)
-            let croppedImage = cropToRegionOfInterest(orientedImage)
-
-            // Process with enhanced processor
-            enhancedProcessor.processImage(croppedImage, callback: self) { [weak self] processedImage in
-                // Mark processing as complete
-                self?.isProcessing = false
-
-                // Show processed image in debug view
-                if MRZScanConfig.showDebugImageView {
-                    self?.showDebugImage(processedImage)
-                }
-            }
+            onMRZLinesDetected(mrzLines)
+            // The bar fills up only on a read that passes
+            let votedReads = min(consensus.dateLineReads, MRZConsensus.minReads - 1)
+            onProgressUpdate(currentFrames: votedReads, requiredFrames: MRZConsensus.minReads)
         }
-    }
-
-    /// Crop image to normalized bounds (Vision coordinates)
-    private func cropToNormalizedBounds(_ image: UIImage, bounds: CGRect) -> UIImage {
-        let imageSize = image.size
-
-        // Convert Vision coordinates (origin at bottom-left) to UIKit (origin at top-left)
-        let cropRect = CGRect(
-            x: bounds.origin.x * imageSize.width,
-            y: (1.0 - bounds.origin.y - bounds.height) * imageSize.height,
-            width: bounds.width * imageSize.width,
-            height: bounds.height * imageSize.height
-        )
-
-        // Ensure crop rect is within image bounds
-        let safeRect = cropRect.intersection(CGRect(origin: .zero, size: imageSize))
-
-        guard !safeRect.isEmpty,
-              let cgImage = image.cgImage?.cropping(to: safeRect) else {
-            return image
-        }
-
-        return UIImage(cgImage: cgImage)
-    }
-
-    private func cropToRegionOfInterest(_ image: UIImage) -> UIImage {
-        // If ROI is full image, return as-is
-        if regionOfInterest == CGRect(x: 0, y: 0, width: 1, height: 1) {
-            return normalizeImageOrientation(image)
-        }
-
-        // First, normalize the image orientation so we're working with actual pixels
-        let normalizedImage = normalizeImageOrientation(image)
-
-        // Convert normalized ROI to image coordinates
-        // The ROI is in Vision coordinates (origin at bottom-left, normalized 0-1)
-        // We need to convert to UIKit coordinates (origin at top-left)
-        let imageSize = normalizedImage.size
-        let cropRect = CGRect(
-            x: regionOfInterest.origin.x * imageSize.width,
-            y: (1.0 - regionOfInterest.origin.y - regionOfInterest.height) * imageSize.height,  // Flip Y
-            width: regionOfInterest.width * imageSize.width,
-            height: regionOfInterest.height * imageSize.height
-        )
-
-        // Crop the image
-        guard let cgImage = normalizedImage.cgImage?.cropping(to: cropRect) else {
-            return normalizedImage
-        }
-
-        return UIImage(cgImage: cgImage)
-    }
-
-    /// Normalizes the image orientation by redrawing it
-    private func normalizeImageOrientation(_ image: UIImage) -> UIImage {
-        if image.imageOrientation == .up {
-            return image
-        }
-
-        UIGraphicsBeginImageContextWithOptions(image.size, false, image.scale)
-        image.draw(in: CGRect(origin: .zero, size: image.size))
-        let normalizedImage = UIGraphicsGetImageFromCurrentImageContext()
-        UIGraphicsEndImageContext()
-
-        return normalizedImage ?? image
     }
 
 }
 
-// MARK: - MRZProcessingCallback Extension
-
-extension VisionViewController: MRZProcessingCallback {
-    func onMRZExtracted(_ mrz: String, confidence: Float) {
+extension VisionViewController {
+    func onMRZExtracted(_ mrz: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
 
-            // Hide progress indicator and hints
-            self.hideProgress()
             self.hideHint()
 
+            self.mrzTextOverlay?.updateMrzLines(mrz.components(separatedBy: "\n"))
+            self.mrzTextOverlay?.setConfirmationMode(true)
             self.showString(string: mrz)
             self.completionHandler?(.success(mrz))
         }
-    }
-
-    func onMRZSeen() {
-        // Visual feedback that MRZ is being processed
-        DispatchQueue.main.async { [weak self] in
-            // Could update UI to show scanning in progress
-        }
-    }
-
-    func onMRZNotFound() {
-        // Continue scanning
-    }
-
-    func onProcessingFrame() {
-        // Frame is being processed
-    }
-
-    func onError(_ error: Error) {
-        print("MRZ Processing Error: \(error)")
     }
 
     func onMRZLinesDetected(_ lines: [String]) {
@@ -2072,64 +1102,22 @@ extension VisionViewController: MRZProcessingCallback {
         }
     }
 
-    func onValidChecksumFrame() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-
-            // Transition to holdStill when we have valid frames
-            if self.scanStatus == .detecting {
-                self.scanStatus = .holdStill
-            }
-
-            // Provide haptic feedback
-            if MRZScanConfig.enableHapticFeedback {
-                let impactFeedback = UIImpactFeedbackGenerator(style: .light)
-                impactFeedback.prepare()
-                impactFeedback.impactOccurred()
-            }
-        }
-    }
-
     func onProgressUpdate(currentFrames: Int, requiredFrames: Int) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
 
             // Ensure we're in holdStill state when showing progress
-            if currentFrames > 0 && self.scanStatus != .holdStill && self.scanStatus != .success {
+            if currentFrames > 0 && self.scanStatus != .holdStill {
                 self.scanStatus = .holdStill
-            }
-
-            if currentFrames > 0 {
-                // Restart the timeout timer when encountering valid frames
-                self.cancelScanTimeout()
-                self.startScanTimeout()
             }
 
             // Update SwiftUI progress bar
             self.progressCallback?(currentFrames, requiredFrames)
-
-            // Update progress indicator (UIKit overlay - can be removed if not needed)
-            // self.updateProgress(current: currentFrames, required: requiredFrames)
 
             if MRZScanConfig.enableDebugLogging {
                 print("Progress: \(currentFrames)/\(requiredFrames) valid frames")
             }
         }
     }
-
-    func onBestValidGroupMRZ(mrzLines: [String], mrz: String, confidence: Float) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-
-            // Update overlay with best valid group and enable confirmation mode
-            self.mrzTextOverlay?.updateMrzLines(mrzLines)
-            self.mrzTextOverlay?.setConfirmationMode(true)
-
-            if MRZScanConfig.enableDebugLogging {
-                print("Best MRZ group found with confidence: \(confidence)")
-            }
-        }
-    }
-
 }
 

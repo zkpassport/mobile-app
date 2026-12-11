@@ -5,14 +5,14 @@ interface UseAnimatedProgressOptions {
 }
 
 export const useAnimatedProgress = ({ onProgressChange }: UseAnimatedProgressOptions) => {
-  const progressIntervalRef = useRef<number | null>(null)
+  const progressIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // Function to animate progress with exponential decay - optimized for heavy computation
   const animateProgress = useCallback(
     (startProgress: number, targetProgress: number, estimatedTimeMs: number) => {
       // Clear any existing animation
       if (progressIntervalRef.current) {
-        clearInterval(progressIntervalRef.current as number)
+        clearInterval(progressIntervalRef.current)
       }
       console.log(
         "Animating progress from",

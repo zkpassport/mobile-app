@@ -5,10 +5,11 @@ import {
   getIDDataCircuitInputs,
   ProofResult,
 } from "@zkpassport/utils"
+import type { RegistryClient } from "@zkpassport/registry"
 import { getIDDataCircuit } from "@/lib/circuit-matcher"
 import { setupCircuit, generateProof } from "@/lib/noir"
 import { needsLowMemoryProver } from "@/lib"
-import { CircuitError, CircuitErrorSubType } from "@/types/Error"
+import { CircuitError, CircuitErrorSubType, ZKPassportError } from "@/types/Error"
 import {
   IDCheckErrors,
   onProgressEvents,
@@ -35,8 +36,9 @@ export class IDCheckProofService {
   public async safeGetIDDataCircuit(
     passport: PassportViewModel,
     circuitManifest: CircuitManifest,
+    registryClient: RegistryClient,
   ): Promise<PackagedCircuit> {
-    const circuit = await getIDDataCircuit(passport, circuitManifest)
+    const circuit = await getIDDataCircuit(passport, circuitManifest, registryClient)
     if (!circuit) {
       throw new CircuitError(
         CircuitErrorSubType.CircuitNotFound,
@@ -51,17 +53,13 @@ export class IDCheckProofService {
     return circuit
   }
 
-  private async setupIDDataCircuit(
-    circuit: PackagedCircuit,
-    forceLowMemoryProver: boolean,
-  ): Promise<string> {
+  private async setupIDDataCircuit(circuit: PackagedCircuit): Promise<string> {
     try {
-      const circuitId = await setupCircuit(
-        circuit,
-        needsLowMemoryProver(circuit.size) || forceLowMemoryProver,
-      )
+      const circuitId = await setupCircuit(circuit, needsLowMemoryProver(circuit.size))
       return circuitId as any
     } catch (error) {
+      // An error that already says what went wrong keeps its own type.
+      if (error instanceof ZKPassportError) throw error
       throw new CircuitError(
         CircuitErrorSubType.ProofGenerationFailed,
         IDCheckErrors.CircuitSetupFailed,
@@ -120,17 +118,10 @@ export class IDCheckProofService {
    * Generates ID data proof
    */
   public async generateIDDataProof(params: ProofGenerationParams): Promise<ProofResult> {
-    const {
-      passport,
-      salt,
-      circuitManifest,
-      forceLowMemoryProver = false,
-      onProgress,
-      updateSettings,
-    } = params
+    const { passport, salt, circuitManifest, registryClient, onProgress, updateSettings } = params
 
     // Get ID data circuit
-    const idDataCircuit = await this.safeGetIDDataCircuit(passport, circuitManifest)
+    const idDataCircuit = await this.safeGetIDDataCircuit(passport, circuitManifest, registryClient)
 
     // Update progress
     if (updateSettings) {
@@ -153,7 +144,7 @@ export class IDCheckProofService {
     }
 
     // Setup circuit (errors propagate as-is)
-    const idDataCircuitId = await this.setupIDDataCircuit(idDataCircuit, forceLowMemoryProver)
+    const idDataCircuitId = await this.setupIDDataCircuit(idDataCircuit)
 
     // Generate circuit inputs (errors propagate as-is)
     const idDataCircuitInputs = await this.safeGetIDDataCircuitInputs(passport, salt)

@@ -92,48 +92,6 @@ class MRZRegionDetector {
     }
 
     /**
-     * Detect MRZ region in a bitmap asynchronously
-     * @param bitmap The input image
-     * @param callback Callback with the detection result (null if no MRZ found)
-     */
-    fun detectMRZRegion(bitmap: Bitmap, callback: (RectF?) -> Unit) {
-        val recognizer = textRecognizer
-        if (recognizer == null || !isInitialized) {
-            Log.w(TAG, "MRZ Region Detector not initialized")
-            callback(null)
-            return
-        }
-
-        detectorScope.launch {
-            try {
-                val inputImage = InputImage.fromBitmap(bitmap, 0)
-                val visionText = recognizeTextSync(recognizer, inputImage)
-
-                val result = if (visionText != null) {
-                    findMRZCandidates(visionText, bitmap.width, bitmap.height)
-                } else {
-                    null
-                }
-
-                if (isActive) {
-                    withContext(Dispatchers.Main) {
-                        callback(result?.mrzBounds)
-                    }
-                }
-            } catch (e: CancellationException) {
-                debug("MRZ detection cancelled")
-            } catch (e: Exception) {
-                Log.e(TAG, "Error detecting MRZ region", e)
-                if (isActive) {
-                    withContext(Dispatchers.Main) {
-                        callback(null)
-                    }
-                }
-            }
-        }
-    }
-
-    /**
      * Detect MRZ region synchronously (blocking)
      * @param bitmap The input image
      * @return The MRZ bounding box or null if not found

@@ -102,3 +102,4 @@
 "Connection lost. Keep your device still and close to the ID." = "Connexion perdue. Gardez votre appareil immobile et proche de la pièce d'identité.";
 "Reconnecting... (%d/%d)" = "Reconnexion... (%d/%d)";
 "Reconnected! Continuing scan..." = "Reconnecté ! Reprise du scan..."; 
+"Continuing the scan. Hold your phone against your ID." = "Poursuite de la lecture. Tenez votre téléphone contre votre pièce d'identité.";

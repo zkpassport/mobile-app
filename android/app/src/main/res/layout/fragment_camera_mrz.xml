@@ -336,104 +336,29 @@
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
-    <!-- Confidence confirmation question (below guide rectangle) -->
+    <!-- Manual entry link (below the top buttons), faded in after a delay -->
     <TextView
-        android:id="@+id/confirmation_question"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
-        android:layout_marginLeft="16dp"
-        android:layout_marginRight="16dp"
-        android:text="@string/mrz_confirmation_question"
-        android:textColor="#FFFFFF"
-        android:textSize="18sp"
-        android:textStyle="bold"
-        android:gravity="center"
-        android:shadowColor="#000000"
-        android:shadowDx="1"
-        android:shadowDy="1"
-        android:shadowRadius="2"
-        android:maxLines="3"
-        android:ellipsize="none"
-        android:visibility="gone"
-        app:layout_constraintTop_toBottomOf="@id/mrz_guide"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent" />
-
-    <!-- Reassuring message below confirmation question -->
-    <TextView
-        android:id="@+id/confirmation_subtitle"
+        android:id="@+id/manual_entry_link"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:layout_marginLeft="16dp"
-        android:layout_marginRight="16dp"
-        android:text="@string/mrz_confirmation_subtitle"
-        android:textColor="#CCCCCC"
-        android:textSize="14sp"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:minHeight="48dp"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
         android:gravity="center"
+        android:text="@string/mrz_manual_entry_link"
+        android:textColor="#E6FFFFFF"
+        android:textSize="14sp"
         android:shadowColor="#000000"
         android:shadowDx="1"
         android:shadowDy="1"
         android:shadowRadius="2"
-        android:maxLines="2"
-        android:ellipsize="none"
         android:visibility="gone"
-        app:layout_constraintTop_toBottomOf="@id/confirmation_question"
+        app:layout_constrainedWidth="true"
+        app:layout_constraintTop_toBottomOf="@id/cancel_button"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
-
-    <!-- Confirmation buttons container (below subtitle) -->
-    <LinearLayout
-        android:id="@+id/confirmation_buttons"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:orientation="horizontal"
-        android:gravity="center"
-        android:visibility="gone"
-        app:layout_constraintTop_toBottomOf="@id/confirmation_subtitle"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent">
-
-        <!-- Try Again button -->
-        <Button
-            android:id="@+id/try_again_button"
-            android:layout_width="140dp"
-            android:layout_height="56dp"
-            android:text="@string/mrz_button_try_again"
-            android:textColor="#E6FFFFFF"
-            android:textSize="16sp"
-            android:fontFamily="sans-serif-medium"
-            android:letterSpacing="0.02"
-            android:background="@drawable/try_again_button_background"
-            android:layout_marginEnd="8dp"
-            android:textAllCaps="false"
-            android:elevation="3dp"
-            android:shadowColor="#000000"
-            android:shadowDx="0"
-            android:shadowDy="4"
-            android:shadowRadius="6" />
-
-        <!-- Confirm button -->
-        <Button
-            android:id="@+id/confirm_button"
-            android:layout_width="140dp"
-            android:layout_height="56dp"
-            android:text="@string/mrz_button_confirm"
-            android:textColor="#FFFFFF"
-            android:textSize="16sp"
-            android:fontFamily="sans-serif-bold"
-            android:letterSpacing="0.03"
-            android:background="@drawable/confirm_button_background"
-            android:layout_marginStart="8dp"
-            android:textAllCaps="false"
-            android:elevation="5dp"
-            android:shadowColor="#6F66FF"
-            android:shadowDx="0"
-            android:shadowDy="3"
-            android:shadowRadius="6" />
-
-    </LinearLayout>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

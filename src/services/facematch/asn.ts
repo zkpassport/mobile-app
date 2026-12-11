@@ -22,13 +22,20 @@ export const OID_APPLE_AA_OS_INFORMATION = "1.2.840.113635.100.8.7"
  * ```asn
  * AttestationType ::= ENUMERATED {
  *   faceMatch(1),
- *   geoLocation(2),
+ *   attestedId(2),
  * }
  * ```
  */
 export enum AttestationType {
+  /** A face matched against a chip's DG2, whose hash the chip supplied */
   faceMatch = 1,
-  geoLocation = 2,
+  /**
+   * A face matched against the portrait of an ID read by camera, attesting the digest the
+   * device computed over its DG1 and portrait. Kept apart from faceMatch: the Tier 2 circuits
+   * accept only this, as a forged chip could make its DG2 hash equal any digest. 2 had been
+   * reserved for a location attestation that was never made, so no released app writes it.
+   */
+  attestedId = 2,
 }
 
 /**
@@ -130,48 +137,16 @@ export class FaceMatchAttestation {
 
 /**
  * ```asn
- * GeoLocationAttestation ::= SEQUENCE {
- *   latMicroDegrees        INTEGER (-90000000..90000000),
- *   lonMicroDegrees        INTEGER (-180000000..180000000),
- *   accuracyMm             INTEGER (0..100000000) OPTIONAL,
- *   timestamp              GeneralizedTime
- * }
- * ```
- */
-@AsnType({ type: AsnTypeTypes.Sequence })
-export class GeoLocationAttestation {
-  @AsnProp({ type: AsnPropTypes.Integer, converter: AsnIntegerConverter })
-  public latMicroDegrees: number = 0
-
-  @AsnProp({ type: AsnPropTypes.Integer, converter: AsnIntegerConverter })
-  public lonMicroDegrees: number = 0
-
-  @AsnProp({ type: AsnPropTypes.Integer, optional: true, converter: AsnIntegerConverter })
-  public accuracyMm?: number
-
-  @AsnProp({ type: AsnPropTypes.GeneralizedTime })
-  public timestamp: Date = new Date()
-
-  public constructor(params: Partial<GeoLocationAttestation> = {}) {
-    Object.assign(this, params)
-  }
-}
-
-/**
- * ```asn
  * AttestationData ::= CHOICE {
  *   faceMatch   [1] EXPLICIT FaceMatchAttestation,
- *   geoLocation [2] EXPLICIT GeoLocationAttestation,
  * }
+ * Both attestation types carry a FaceMatchAttestation.
  * ```
  */
 @AsnType({ type: AsnTypeTypes.Choice })
 export class AttestationData {
   @AsnProp({ type: FaceMatchAttestation, context: 1, implicit: false })
   public faceMatch?: FaceMatchAttestation
-
-  @AsnProp({ type: GeoLocationAttestation, context: 2, implicit: false })
-  public geoLocation?: GeoLocationAttestation
 
   public constructor(params: Partial<AttestationData> = {}) {
     Object.assign(this, params)

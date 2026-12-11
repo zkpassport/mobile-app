@@ -87,20 +87,6 @@ function convertStringIntegersToNumbers(attestation: ZKPassportAppAttest): ZKPas
     }
   }
 
-  // Convert geo location integers
-  if (attestation.attestationData.geoLocation) {
-    const geo = attestation.attestationData.geoLocation
-    if (typeof geo.latMicroDegrees === "string") {
-      geo.latMicroDegrees = parseInt(geo.latMicroDegrees, 10)
-    }
-    if (typeof geo.lonMicroDegrees === "string") {
-      geo.lonMicroDegrees = parseInt(geo.lonMicroDegrees, 10)
-    }
-    if (typeof geo.accuracyMm === "string") {
-      geo.accuracyMm = parseInt(geo.accuracyMm, 10)
-    }
-  }
-
   return attestation
 }
 
@@ -143,8 +129,8 @@ export async function hashFaceprintPoseidon2(arr: number[]): Promise<Uint8Array>
 export async function packAndHashPoseidon2(input: Uint8Array): Promise<Uint8Array> {
   const fields = packLeBytesIntoFields(input, 31)
   const field_hash = await poseidon2HashAsync(fields.map((f) => BigInt(f)))
-  const hex = field_hash.toString(16)
-  return new Uint8Array(Buffer.from((hex.length % 2 ? "0" : "") + hex, "hex"))
+  // The circuits read this hash as 32 bytes, so a leading zero byte must stay
+  return new Uint8Array(Buffer.from(field_hash.toString(16).padStart(64, "0"), "hex"))
 }
 
 /**
@@ -172,15 +158,6 @@ export function displayAttestationClientData(client_data: ZKPassportAppAttest | 
     console.log(`DG2 Hash Length: ${fm.dg2Hash.digest.byteLength} bytes`)
     console.log(`DG2 Faceprint Hash Length: ${fm.dg2FaceprintHash.byteLength} bytes`)
     console.log(`DG2 Faceprint Hash: ${Buffer.from(fm.dg2FaceprintHash).toString("hex")}`)
-  }
-
-  if (client_data.attestationData.geoLocation) {
-    const geo = client_data.attestationData.geoLocation
-    console.log("\n--- Geo Location Data ---")
-    console.log(`Latitude: ${geo.latMicroDegrees / 1e6}°`)
-    console.log(`Longitude: ${geo.lonMicroDegrees / 1e6}°`)
-    console.log(`Accuracy: ${geo.accuracyMm ? geo.accuracyMm / 1000 : "N/A"} meters`)
-    console.log(`Timestamp: ${geo.timestamp.toISOString()}`)
   }
 
   // Convert serialized data to hex string

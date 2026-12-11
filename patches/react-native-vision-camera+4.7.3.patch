@@ -1,0 +1,229 @@
+diff --git a/node_modules/react-native-vision-camera/android/src/main/java/com/mrousavy/camera/core/CameraDeviceDetails.kt b/node_modules/react-native-vision-camera/android/src/main/java/com/mrousavy/camera/core/CameraDeviceDetails.kt
+index 76b6ab0..d5e4e77 100644
+--- a/node_modules/react-native-vision-camera/android/src/main/java/com/mrousavy/camera/core/CameraDeviceDetails.kt
++++ b/node_modules/react-native-vision-camera/android/src/main/java/com/mrousavy/camera/core/CameraDeviceDetails.kt
+@@ -7,7 +7,9 @@ import android.util.Log
+ import android.util.Range
+ import android.util.Size
+ import android.util.SizeF
+-import androidx.camera.camera2.internal.Camera2CameraInfoImpl
++import androidx.annotation.OptIn
++import androidx.camera.camera2.interop.Camera2CameraInfo
++import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+ import androidx.camera.core.CameraInfo
+ import androidx.camera.core.DynamicRange
+ import androidx.camera.core.FocusMeteringAction
+@@ -36,6 +38,7 @@ import kotlin.math.sqrt
+ 
+ @SuppressLint("RestrictedApi")
+ @Suppress("FoldInitializerAndIfToElvis")
++@OptIn(ExperimentalCamera2Interop::class)
+ class CameraDeviceDetails(private val cameraInfo: CameraInfo, extensionsManager: ExtensionsManager) {
+   companion object {
+     private const val TAG = "CameraDeviceDetails"
+@@ -64,10 +67,11 @@ class CameraDeviceDetails(private val cameraInfo: CameraInfo, extensionsManager:
+   private val cameraInfoInternal = cameraInfo as CameraInfoInternal
+ 
+   // Camera2 specific props
+-  private val camera2Details = cameraInfo as? Camera2CameraInfoImpl
+-  private val physicalDeviceIds = camera2Details?.cameraCharacteristicsMap?.keys ?: emptySet()
++  private val camera2Details = camera2InfoOf(cameraInfo)
++  private val camera2Devices = (listOf(cameraInfo) + cameraInfo.physicalCameraInfos).mapNotNull(::camera2InfoOf).distinctBy { it.cameraId }
++  private val physicalDeviceIds = camera2Devices.map { it.cameraId }.toSet()
+   private val isMultiCam = physicalDeviceIds.size > 1
+-  private val cameraHardwareLevel = camera2Details?.cameraCharacteristicsCompat?.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)
++  private val cameraHardwareLevel = camera2Details?.getCameraCharacteristic(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)
+   private val hardwareLevel = HardwareLevel.fromCameraHardwareLevel(
+     cameraHardwareLevel ?: CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY
+   )
+@@ -188,13 +192,13 @@ class CameraDeviceDetails(private val cameraInfo: CameraInfo, extensionsManager:
+   }
+ 
+   private fun getMinFocusDistanceCm(): Double {
+-    val device = cameraInfo as? Camera2CameraInfoImpl
++    val device = camera2Details
+     if (device == null) {
+       // Device is not a Camera2 device.
+       return 0.0
+     }
+ 
+-    val distance = device.cameraCharacteristicsCompat.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
++    val distance = device.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
+     if (distance == null || distance == 0f) return 0.0
+     if (distance.isNaN() || distance.isInfinite()) return 0.0
+     // distance is in "diopters", meaning 1/meter. Convert to meters, then centi-meters
+@@ -202,13 +206,13 @@ class CameraDeviceDetails(private val cameraInfo: CameraInfo, extensionsManager:
+   }
+ 
+   private fun getIsoRange(): Range<Int> {
+-    val device = cameraInfo as? Camera2CameraInfoImpl
++    val device = camera2Details
+     if (device == null) {
+       // Device is not a Camera2 device.
+       return Range(0, 0)
+     }
+ 
+-    val range = device.cameraCharacteristicsCompat.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
++    val range = device.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+     return range ?: Range(0, 0)
+   }
+ 
+@@ -230,11 +234,11 @@ class CameraDeviceDetails(private val cameraInfo: CameraInfo, extensionsManager:
+ 
+   private fun getDeviceTypes(): List<DeviceType> {
+     val defaultList = listOf(DeviceType.WIDE_ANGLE)
+-    val camera2Details = camera2Details ?: return defaultList
++    if (camera2Details == null) return defaultList
+ 
+-    val deviceTypes = camera2Details.cameraCharacteristicsMap.map { (_, characteristics) ->
+-      val sensorSize = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return@map DeviceType.WIDE_ANGLE
+-      val focalLengths = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) ?: return@map DeviceType.WIDE_ANGLE
++    val deviceTypes = camera2Devices.map { device ->
++      val sensorSize = device.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return@map DeviceType.WIDE_ANGLE
++      val focalLengths = device.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) ?: return@map DeviceType.WIDE_ANGLE
+       val fov = getMaxFieldOfView(focalLengths, sensorSize)
+ 
+       return@map when {
+@@ -263,9 +267,13 @@ class CameraDeviceDetails(private val cameraInfo: CameraInfo, extensionsManager:
+   }
+ 
+   private fun getMaxFieldOfView(): Double {
+-    val characteristics = camera2Details?.cameraCharacteristicsCompat ?: return 0.0
+-    val sensorSize = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return 0.0
+-    val focalLengths = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) ?: return 0.0
++    val device = camera2Details ?: return 0.0
++    val sensorSize = device.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return 0.0
++    val focalLengths = device.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) ?: return 0.0
+     return getMaxFieldOfView(focalLengths, sensorSize)
+   }
++
++  // CameraX 1.6 removed the internal Camera2 class this file cast to, so read Camera2 data through
++  // the public interop API. It throws for cameras that are not Camera2 based.
++  private fun camera2InfoOf(info: CameraInfo): Camera2CameraInfo? = runCatching { Camera2CameraInfo.from(info) }.getOrNull()
+ }
+diff --git a/node_modules/react-native-vision-camera/ios/React/CameraViewManager.swift b/node_modules/react-native-vision-camera/ios/React/CameraViewManager.swift
+index f7bd9e8..38baafe 100644
+--- a/node_modules/react-native-vision-camera/ios/React/CameraViewManager.swift
++++ b/node_modules/react-native-vision-camera/ios/React/CameraViewManager.swift
+@@ -45,43 +45,64 @@ final class CameraViewManager: RCTViewManager {
+   //       the callback, but I'd prefer for them to throw for the original function instead.
+   @objc
+   final func startRecording(_ node: NSNumber, options: NSDictionary, onRecordCallback: @escaping RCTResponseSenderBlock) {
+-    let component = getCameraView(withTag: node)
++    guard let component = getCameraView(withTag: node) else {
++      Callback(onRecordCallback).reject(error: viewNotFound(node))
++      return
++    }
+     component.startRecording(options: options, callback: onRecordCallback)
+   }
+ 
+   @objc
+   final func pauseRecording(_ node: NSNumber, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+-    let component = getCameraView(withTag: node)
++    guard let component = getCameraView(withTag: node) else {
++      Promise(resolver: resolve, rejecter: reject).reject(error: viewNotFound(node))
++      return
++    }
+     component.pauseRecording(promise: Promise(resolver: resolve, rejecter: reject))
+   }
+ 
+   @objc
+   final func resumeRecording(_ node: NSNumber, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+-    let component = getCameraView(withTag: node)
++    guard let component = getCameraView(withTag: node) else {
++      Promise(resolver: resolve, rejecter: reject).reject(error: viewNotFound(node))
++      return
++    }
+     component.resumeRecording(promise: Promise(resolver: resolve, rejecter: reject))
+   }
+ 
+   @objc
+   final func stopRecording(_ node: NSNumber, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+-    let component = getCameraView(withTag: node)
++    guard let component = getCameraView(withTag: node) else {
++      Promise(resolver: resolve, rejecter: reject).reject(error: viewNotFound(node))
++      return
++    }
+     component.stopRecording(promise: Promise(resolver: resolve, rejecter: reject))
+   }
+ 
+   @objc
+   final func cancelRecording(_ node: NSNumber, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+-    let component = getCameraView(withTag: node)
++    guard let component = getCameraView(withTag: node) else {
++      Promise(resolver: resolve, rejecter: reject).reject(error: viewNotFound(node))
++      return
++    }
+     component.cancelRecording(promise: Promise(resolver: resolve, rejecter: reject))
+   }
+ 
+   @objc
+   final func takePhoto(_ node: NSNumber, options: NSDictionary, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+-    let component = getCameraView(withTag: node)
++    guard let component = getCameraView(withTag: node) else {
++      Promise(resolver: resolve, rejecter: reject).reject(error: viewNotFound(node))
++      return
++    }
+     component.takePhoto(options: options, promise: Promise(resolver: resolve, rejecter: reject))
+   }
+ 
+   @objc
+   final func takeSnapshot(_ node: NSNumber, options: NSDictionary, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+-    let component = getCameraView(withTag: node)
++    guard let component = getCameraView(withTag: node) else {
++      Promise(resolver: resolve, rejecter: reject).reject(error: viewNotFound(node))
++      return
++    }
+     component.takeSnapshot(options: options, promise: Promise(resolver: resolve, rejecter: reject))
+   }
+ 
+@@ -92,7 +113,10 @@ final class CameraViewManager: RCTViewManager {
+       promise.reject(error: .parameter(.invalid(unionName: "point", receivedValue: point.description)))
+       return
+     }
+-    let component = getCameraView(withTag: node)
++    guard let component = getCameraView(withTag: node) else {
++      promise.reject(error: viewNotFound(node))
++      return
++    }
+     component.focus(point: CGPoint(x: x.doubleValue, y: y.doubleValue), promise: promise)
+   }
+ 
+@@ -148,9 +172,11 @@ final class CameraViewManager: RCTViewManager {
+ 
+   // MARK: Private
+ 
+-  func getCameraView(withTag tag: NSNumber) -> CameraView {
+-    // swiftlint:disable force_cast
+-    return bridge.uiManager.view(forReactTag: tag) as! CameraView
+-    // swiftlint:enable force_cast
++  func getCameraView(withTag tag: NSNumber) -> CameraView? {
++    return bridge.uiManager.view(forReactTag: tag) as? CameraView
++  }
++
++  private func viewNotFound(_ tag: NSNumber) -> CameraError {
++    return .unknown(message: "Camera view with tag \(tag) was not found. It was probably unmounted while the call was in flight.")
+   }
+ }
+diff --git a/node_modules/react-native-vision-camera/ios/React/CameraViewManager+VisionCameraProxyDelegate.swift b/node_modules/react-native-vision-camera/ios/React/CameraViewManager+VisionCameraProxyDelegate.swift
+index 69d93d3..0a16700 100644
+--- a/node_modules/react-native-vision-camera/ios/React/CameraViewManager+VisionCameraProxyDelegate.swift
++++ b/node_modules/react-native-vision-camera/ios/React/CameraViewManager+VisionCameraProxyDelegate.swift
+@@ -23,15 +23,13 @@ import Foundation
+ 
+     func setFrameProcessor(_ frameProcessor: FrameProcessor, forView viewTag: NSNumber) {
+       DispatchQueue.main.async {
+-        let view = self.getCameraView(withTag: viewTag)
+-        view.frameProcessor = frameProcessor
++        self.getCameraView(withTag: viewTag)?.frameProcessor = frameProcessor
+       }
+     }
+ 
+     func removeFrameProcessor(forView viewTag: NSNumber) {
+       DispatchQueue.main.async {
+-        let view = self.getCameraView(withTag: viewTag)
+-        view.frameProcessor = nil
++        self.getCameraView(withTag: viewTag)?.frameProcessor = nil
+       }
+     }
+   }

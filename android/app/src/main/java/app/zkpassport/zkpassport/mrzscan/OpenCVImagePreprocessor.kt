@@ -5,7 +5,6 @@ import android.util.Log
 import org.opencv.android.Utils
 import org.opencv.core.*
 import org.opencv.imgproc.Imgproc
-import org.opencv.android.OpenCVLoader
 import org.opencv.core.CvType
 
 /**
@@ -35,8 +34,6 @@ class OpenCVImagePreprocessor(private val documentType: String? = null) {
                 openCVLoaded = false
             }
         }
-
-        fun isAvailable(): Boolean = openCVLoaded
     }
 
     data class PreprocessingConfig(
@@ -84,7 +81,6 @@ class OpenCVImagePreprocessor(private val documentType: String? = null) {
 
             // Step 4: Scale to optimal DPI for OCR
             if (config.scaleToDPI) {
-                val originalSize = "${processed.cols()}x${processed.rows()}"
                 val scaled = scaleToOptimalSize(processed)
                 processed.release()
                 processed = scaled

@@ -109,9 +109,11 @@ jest.mock("@/components/Modals/ModalWrapper", () => {
   }
 })
 
-// Mock expo-file-system
-jest.mock("expo-file-system", () => ({
+// Mock expo-file-system/legacy
+jest.mock("expo-file-system/legacy", () => ({
   documentDirectory: "/mock/document/directory/",
+  cacheDirectory: "/mock/cache/directory/",
+  readDirectoryAsync: jest.fn().mockResolvedValue([]),
   readAsStringAsync: jest.fn().mockResolvedValue(""),
   writeAsStringAsync: jest.fn().mockResolvedValue(undefined),
   deleteAsync: jest.fn().mockResolvedValue(undefined),
@@ -126,6 +128,8 @@ jest.mock("expo-file-system", () => ({
 // Note: Use requireActual to preserve unmocked functions
 jest.mock("@/lib", () => {
   const actual = jest.requireActual("@/lib")
+  // A master key is known, as it is once the app has loaded: camera-read IDs' storage keys need it
+  actual.setCameraReadIdKey("c".repeat(128))
   return {
     ...actual,
     deriveSecretFromMasterKey: jest.fn().mockResolvedValue("0x" + "a".repeat(64)),
@@ -157,6 +161,7 @@ jest.mock("@/lib/constants", () => {
     CIRCUIT_VERSION: "0.16.0",
     CLOUD_PROVER_URL: "https://cloud-prover.zkpassport.id",
     API_URL: "https://api.zkpassport.id/api",
+    DASHBOARD_API_URL: "https://dashboard-api.zkpassport.id",
     RPC_URL: "https://eth-mainnet.g.alchemy.com/v2/test",
     NFC_MAX_ATTEMPTS: 3,
     BRIDGE_REQUEST_STORAGE_MAX_REQUESTS: 5,
@@ -187,13 +192,12 @@ jest.mock("react-native/Libraries/Components/Keyboard/Keyboard", () => ({
 
 jest.mock("@expo/vector-icons/Ionicons", () => "Icon")
 
-jest.mock("@react-navigation/native", () => ({
-  __esModule: true,
-  default: {
-    useNavigation: jest.fn(),
-    useRoute: jest.fn(),
-    useFocusEffect: jest.fn(),
-  },
+// VisionCamera's native module is missing under Jest; tests that drive the camera mock it themselves
+jest.mock("react-native-vision-camera", () => ({
+  Camera: () => null,
+  useCameraDevice: () => undefined,
+  useCameraFormat: () => undefined,
+  useCodeScanner: (scanner: unknown) => scanner,
 }))
 
 jest.mock("expo-screen-capture", () => ({
@@ -244,6 +248,10 @@ jest.mock("lucide-react-native", () => ({
   ChevronUp: "ChevronUp",
   Check: "Check",
   X: "X",
+  ScanFace: "ScanFace",
+  Undo2: "Undo2",
+  Lock: "Lock",
+  ArrowRight: "ArrowRight",
 }))
 
 // Mock @react-native-masked-view/masked-view
@@ -281,6 +289,7 @@ jest.mock("expo-router", () => ({
   useLocalSearchParams: jest.fn(() => ({})),
   useGlobalSearchParams: jest.fn(() => ({})),
   useSegments: jest.fn(() => []),
+  useFocusEffect: jest.fn(),
   useRouter: jest.fn(() => ({
     push: jest.fn(),
     replace: jest.fn(),
@@ -385,3 +394,104 @@ jest.mock("react-native-reanimated", () => {
 
   return Reanimated
 })
+
+// The Regula SDK is a native module; the camera-only passport path is exercised through this stub
+jest.mock("@regulaforensics/document-reader", () => ({
+  DocumentReader: {
+    instance: {
+      _availableScenarios: [] as { name: string }[],
+      get availableScenarios() {
+        return this._availableScenarios
+      },
+      isReady: jest.fn().mockResolvedValue(false),
+      initialize: jest.fn().mockResolvedValue([true, null]),
+      prepareDatabase: jest.fn().mockResolvedValue([true, null]),
+      startScanner: jest.fn(),
+      stopScanner: jest.fn(),
+      startNewPage: jest.fn(),
+      startNewSession: jest.fn(),
+      deinitializeReader: jest.fn(),
+      processParams: {
+        authenticityParams: { livenessParams: {} },
+        imageQA: {},
+        toJson: () => ({}),
+      },
+      functionality: { toJson: () => ({}), _set: jest.fn() },
+      customization: { images: {} },
+      version: { database: { databaseID: "FullAuthLight", version: "323286" } },
+      removeDatabase: jest.fn().mockResolvedValue(true),
+    },
+  },
+  CheckResult: { ERROR: 0, OK: 1, WAS_NOT_DONE: 2 },
+  CheckDiagnose: {
+    FINISHED_BY_TIMEOUT: 186,
+    DOC_LIVENESS_DOCUMENT_NOT_LIVE: 238,
+    DOC_LIVENESS_VIRTUAL_CAMERA_DETECTED: 242,
+  },
+  ImageQualityCheckType: {
+    IMAGE_GLARES: 0,
+    IMAGE_FOCUS: 1,
+    IMAGE_RESOLUTION: 2,
+    PERSPECTIVE: 4,
+    BOUNDS: 5,
+    OCCLUSION: 10,
+  },
+  FrameShapeType: { LINE: 0, CORNER: 1 },
+  ViewContentMode: { SCALE_ASPECT_FIT: 1, SCALE_ASPECT_FILL: 2 },
+  OcclusionCheckParams: jest
+    .fn()
+    .mockImplementation((options: { maxOcclusionPart: number }) => ({ ...options })),
+  DocReaderFrame: { SCENARIO_DEFAULT: "id1", MAX: "max", NONE: "none", DOCUMENT: "document" },
+  SecurityFeatureType: {
+    HOLO_SIMPLE: 5,
+    HOLO_VERIFY_STATIC: 6,
+    HOLO_VERIFY_MULTI_STATIC: 7,
+    HOLO_VERIFY_DINAMIC: 8,
+    LIVENESS_ELECTRONIC_DEVICE: 40,
+    LIVENESS_OVI: 41,
+    LIVENESS_MLI: 44,
+    LIVENESS_BLACK_AND_WHITE_COPY_CHECK: 53,
+    LIVENESS_DYNAPRINT: 54,
+    LIVENESS_GEOMETRY_CHECK: 55,
+  },
+  InitConfig: jest.fn().mockImplementation((license: string) => ({ license, licenseUpdate: true })),
+  ScannerConfig: { withScenario: jest.fn((scenario: string) => ({ scenario })) },
+  Scenario: {
+    FULL_AUTH: "FullAuth",
+    FULL_PROCESS: "FullProcess",
+    LOCATE_VISUAL_AND_MRZ_OR_OCR: "LocateVisual_And_MrzOrOcr",
+    MRZ_OR_OCR: "MrzOrOcr",
+    OCR: "Ocr",
+    MRZ: "Mrz",
+  },
+  DocReaderAction: {
+    COMPLETE: 0,
+    PROCESS: 1,
+    MORE_PAGES_AVAILABLE: 2,
+    CANCEL: 3,
+    PROCESS_WHITE_FLASHLIGHT: 5,
+    ERROR: 4,
+    TIMEOUT: 6,
+    stopped: (action: number) => [0, 3, 4, 6].includes(action),
+  },
+  FieldType: {
+    ISSUING_STATE_CODE: 1,
+    DOCUMENT_NUMBER: 2,
+    PERSONAL_NUMBER: 7,
+    IDENTITY_CARD_NUMBER: 142,
+    DATE_OF_EXPIRY: 3,
+    DATE_OF_BIRTH: 5,
+    SURNAME: 8,
+    GIVEN_NAMES: 9,
+    SEX: 12,
+    SURNAME_AND_GIVEN_NAMES: 25,
+    NATIONALITY_CODE: 26,
+    MRZ_STRINGS: 51,
+  },
+  GraphicFieldType: { PORTRAIT: 201, DOCUMENT_IMAGE: 207 },
+  ResultType: { RAW_IMAGE: 1, MRZ_OCR_EXTENDED: 3, VISUAL_OCR_EXTENDED: 17 },
+  Authenticity: { IMAGE_PATTERN: 4 },
+  BarcodeType: { PDF417: 5 },
+  BarcodeStatus: { NO_ERR: 0 },
+  LCID: { LATIN: 0 },
+}))

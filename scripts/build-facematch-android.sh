@@ -63,9 +63,12 @@ cat > .cargo/config.toml << EOF
 [target.aarch64-linux-android]
 ar = "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$NDK_HOST/bin/llvm-ar"
 linker = "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$NDK_HOST/bin/aarch64-linux-android21-clang"
+# Devices with 16 KB memory pages need 16 KB alignment. NDK r27, which EAS uses,
+# aligns to 4 KB by default.
 rustflags = [
   "-C", "link-arg=-L../../../temp/onnxruntime-android-${ORT_VERSION}/jni/arm64-v8a",
-  "-C", "link-arg=-lonnxruntime"
+  "-C", "link-arg=-lonnxruntime",
+  "-C", "link-arg=-Wl,-z,max-page-size=16384"
 ]
 
 [target.armv7-linux-androideabi]

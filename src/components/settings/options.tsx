@@ -70,12 +70,16 @@ const OptionsPage: React.FC<OptionsPageProps> = ({ passport, onBack, onDeleteCom
       label: t("settings.options.help"),
       onPress: handleWhatsNextPress,
     },
-    {
-      id: "technical-info",
-      icon: <Wrench width={22} height={22} color="#DBDFF3" />,
-      label: t("settings.options.technicalInfo"),
-      onPress: handleTechnicalInfoPress,
-    },
+    ...(!passport.sod
+      ? []
+      : [
+          {
+            id: "technical-info",
+            icon: <Wrench width={22} height={22} color="#DBDFF3" />,
+            label: t("settings.options.technicalInfo"),
+            onPress: handleTechnicalInfoPress,
+          },
+        ]),
     {
       id: "delete-id",
       icon: <Trash width={24} height={24} color="#DBDFF3" />,

@@ -1,9 +1,14 @@
 import { useLocalSearchParams, useRouter } from "expo-router"
 import ScanPassportView from "@/components/ScanPassportView"
+import { DocumentType } from "@/types/DocumentInfo"
 
 export default function ScanPassportRoute() {
   const router = useRouter()
-  const { initialStep } = useLocalSearchParams<{ initialStep?: string }>()
+  const { initialStep, documentType, replaceId } = useLocalSearchParams<{
+    initialStep?: string
+    documentType?: DocumentType
+    replaceId?: string
+  }>()
 
   const handleFinish = () => {
     router.replace("/")
@@ -20,6 +25,8 @@ export default function ScanPassportRoute() {
   return (
     <ScanPassportView
       initialStep={(initialStep as any) || "CHOOSE_ID_TYPE"}
+      initialDocumentType={documentType}
+      replaceId={replaceId}
       onFinish={handleFinish}
       onCancel={handleCancel}
     />

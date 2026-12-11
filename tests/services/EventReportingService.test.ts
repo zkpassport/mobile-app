@@ -55,6 +55,18 @@ describe("EventReportingService", () => {
       })
     })
 
+    it("includes the stored device uuid", async () => {
+      await AsyncStorage.setItem("errorReportingConsent", "enabled")
+      await AsyncStorage.setItem("deviceUuid", "device-123")
+      ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true })
+
+      reportEvent("mrz_scan_succeeded")
+      await flush()
+
+      const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body)
+      expect(body.properties.device_uuid).toBe("device-123")
+    })
+
     it("attaches the timing section without free-text error detail", async () => {
       await AsyncStorage.setItem("errorReportingConsent", "enabled")
       ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true })
@@ -106,6 +118,24 @@ describe("EventReportingService", () => {
       expect(body).toMatchObject({ message: "Test error" })
       // Diagnostics keep the legacy wire shape: no type marker
       expect(body.type).toBeUndefined()
+    })
+
+    it("adds an error id when the log has none", async () => {
+      ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true })
+
+      await sendDiagnostics(errorLog)
+
+      const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body)
+      expect(body.error_id).toMatch(/^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/)
+    })
+
+    it("keeps the error id already shown to the user", async () => {
+      ;(global.fetch as jest.Mock).mockResolvedValue({ ok: true })
+
+      await sendDiagnostics({ ...errorLog, error_id: "A1B2-C3D4-E5F6" })
+
+      const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body)
+      expect(body.error_id).toBe("A1B2-C3D4-E5F6")
     })
 
     it("returns false when the API rejects the report", async () => {

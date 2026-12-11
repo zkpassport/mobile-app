@@ -42,6 +42,9 @@ public enum PassportReaderError: Error {
     /// Tag connection was lost and requires restart polling to reconnect
     /// This is a recoverable error that should trigger session.restartPolling()
     case TagConnectionLost
+    /// iOS ended the session partway through a read. Internal: the reader opens a new session that
+    /// continues from what was read, and never hands this to the caller
+    case SessionRestartNeeded
 
 
     public var value: String {
@@ -81,6 +84,7 @@ public enum PassportReaderError: Error {
             case .NFCSystemFailure(let reason): return "NFCSystemFailure - \(reason)"
             case .WiFiInterference: return "WiFiInterference"
             case .TagConnectionLost: return "TagConnectionLost"
+            case .SessionRestartNeeded: return "SessionRestartNeeded"
         }
     }
 }
@@ -124,6 +128,7 @@ extension PassportReaderError: LocalizedError {
             case .NFCSystemFailure(let reason): return "NFC system failure - device restart required. \(reason)".localized(withComment: "NFC system failure")
             case .WiFiInterference: return "WiFi interference detected - try turning off WiFi and retry".localized(withComment: "WiFi interference")
             case .TagConnectionLost: return "Tag connection lost - keep device close to the ID".localized(withComment: "Tag connection lost")
+            case .SessionRestartNeeded: return "Tag connection lost - keep device close to the ID".localized(withComment: "Tag connection lost")
         }
     }
 }

@@ -40,6 +40,13 @@ const CONTENT: Record<Exclude<DocumentType, DocumentType.OTHER>, ContentCfg> = {
     image: IMAGES.idCardSkeleton,
     isCard: true,
   },
+  // A licence has no chip to read; it never comes here
+  [DocumentType.DRIVING_LICENSE]: {
+    nameKey: "scanning.getReadyToScan.idCard.name",
+    descriptionKey: "scanning.getReadyToScan.idCard.description",
+    image: IMAGES.idCardSkeleton,
+    isCard: true,
+  },
 }
 
 interface GetReadyToScanProps {

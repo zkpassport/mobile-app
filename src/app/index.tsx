@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react"
 import { View, StyleSheet, Animated, Dimensions, Platform, BackHandler } from "react-native"
-import { router, useLocalSearchParams } from "expo-router"
+import { router, useLocalSearchParams, usePathname } from "expo-router"
 import { StatusBar } from "expo-status-bar"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import * as Haptics from "expo-haptics"
@@ -10,27 +10,53 @@ import HomeEmptyView from "@/components/HomeEmptyView"
 import UpdateModalView from "@/components/UpdateModalView"
 import { useFonts } from "expo-font"
 import { SplashScreen } from "expo-router"
-import type { QRCodeData, PassportViewModel } from "@zkpassport/utils"
+import type { PassportViewModel } from "@zkpassport/utils"
 import { useSettings } from "@/context/SettingsContext"
+import { useError } from "@/context/ErrorContext"
 import { useParseDeepLinkParams } from "@/hooks/useParseDeepLinkParams"
+import { useInstallReferrerParams } from "@/hooks/useInstallReferrerParams"
+import { useClipHandoff } from "@/hooks/useClipHandoff"
+import { useClipboardRequestOffer } from "@/hooks/useClipboardRequestOffer"
+import * as Linking from "expo-linking"
+import type { QRCodeData } from "@zkpassport/utils"
+import {
+  markInstallReferrerRequestHandled,
+  wasInstallReferrerRequestHandled,
+} from "@/lib/installReferrer"
+import { markClipHandoffRequestHandled, wasClipHandoffRequestHandled } from "@/lib/clipHandoff"
 import LoadingView from "@/components/LoadingView"
-import { prepareSrs } from "@/lib/noir"
+import { prefetchSrs } from "@/lib/noir"
+import { deleteUnpackedFaceMatchModels, prefetchFaceMatchModels } from "@/services/facematch/models"
 import { getCurrentDeepLinkTopic, setCurrentDeepLinkTopic } from "@/lib/navigationState"
-import { checkVersions, SDKVersionCheckResult, VersionCheck } from "@/lib"
+import {
+  checkVersions,
+  openAppStore,
+  requiresAppUpdate,
+  SDKVersionCheckResult,
+  VersionCheck,
+} from "@/lib"
 import { reportActivity } from "@/services/ActivityReportingService"
 import { ErrorType } from "@/types/Error"
 import IDPage from "@/components/PassportView/IDPage"
 import { AlertModal } from "@/components/Modals"
 import { Colors } from "@/constants/Colors"
-import { useQRScanner } from "@/context/QRScannerContext"
+import { useQRScanner, PendingRequest } from "@/context/QRScannerContext"
+
+const canHandleRequest = ({ params, source }: PendingRequest) =>
+  !!params.topic &&
+  !!params.query &&
+  !!params.pubkey &&
+  !!params.domain &&
+  !!params.service &&
+  (source === "clipboard" || getCurrentDeepLinkTopic() !== params.topic) &&
+  (source !== "install_referrer" || !wasInstallReferrerRequestHandled()) &&
+  (source !== "app_clip" || !wasClipHandoffRequestHandled())
 
 const HomeView = () => {
   const { t } = useTranslation()
-  const { scanPassport: scanPassportParam, sdkVersionCheckResult: sdkVersionCheckResultStr } =
-    useLocalSearchParams<{
-      scanPassport?: string | string[]
-      sdkVersionCheckResult?: string
-    }>()
+  const { sdkVersionCheckResult: sdkVersionCheckResultStr } = useLocalSearchParams<{
+    sdkVersionCheckResult?: string
+  }>()
   const sdkVersionCheckResult = sdkVersionCheckResultStr
     ? (JSON.parse(sdkVersionCheckResultStr) as SDKVersionCheckResult)
     : undefined
@@ -40,9 +66,9 @@ const HomeView = () => {
     handleScannedCode,
     isCodeScanHandled,
     setCodeScanHandled,
+    heldRequest,
   } = useQRScanner()
   const [showUpdateAppModal, setShowUpdateAppModal] = useState(false)
-  const [showIncompatibleSdkModal, setShowIncompatibleSdkModal] = useState(false)
   const [requiredVersion, setRequiredVersion] = useState("")
   const contentOpacity = useRef(new Animated.Value(0)).current
   const [loaded] = useFonts({
@@ -52,8 +78,64 @@ const HomeView = () => {
   })
   const { currentPassport, settings, failedToLoadPassport, passports, passportsLoaded } =
     useSettings()
+  const { isErrorReportingConsentAsked, setErrorReportingConsent } = useError()
   const [showLoader, setShowLoader] = useState(false)
   const deepLinkParams = useParseDeepLinkParams()
+  const referrerParams = useInstallReferrerParams()
+  const { requestParams: clipHandoffParams, isImportingPassport } = useClipHandoff()
+  const linkingUrl = Linking.useLinkingURL()
+  const clipboardRequestOffer = useClipboardRequestOffer()
+  const [copiedRequest, setCopiedRequest] = useState<{
+    params: QRCodeData
+    linkingUrl: string | null
+  } | null>(null)
+  const [isOpeningCopiedRequest, setIsOpeningCopiedRequest] = useState(false)
+  const handledCopiedRequestRef = useRef<QRCodeData | null>(null)
+  const pathname = usePathname()
+
+  const openCopiedRequest = (copied: string): boolean => {
+    const params = clipboardRequestOffer.takeRequest(copied)
+    if (!params) return false
+    setCopiedRequest({ params, linkingUrl })
+    setIsOpeningCopiedRequest(true)
+    return true
+  }
+
+  useEffect(() => {
+    if (!isOpeningCopiedRequest) return
+    if (heldRequest) {
+      setIsOpeningCopiedRequest(false)
+      return
+    }
+    if (pathname !== "/" || sdkVersionCheckResultStr || showUpdateAppModal) {
+      setIsOpeningCopiedRequest(false)
+      clipboardRequestOffer.complete()
+      return
+    }
+    const timeout = setTimeout(() => {
+      setIsOpeningCopiedRequest(false)
+      clipboardRequestOffer.complete()
+    }, 10000)
+    return () => clearTimeout(timeout)
+  }, [isOpeningCopiedRequest, heldRequest, pathname, sdkVersionCheckResultStr, showUpdateAppModal])
+
+  const heldCopiedRequestRef = useRef<{ approved: boolean } | null>(null)
+  useEffect(() => {
+    if (heldRequest?.source === "clipboard") {
+      heldCopiedRequestRef.current = { approved: !!heldRequest.approved }
+    } else if (!heldRequest && heldCopiedRequestRef.current) {
+      if (heldCopiedRequestRef.current.approved) clipboardRequestOffer.complete()
+      else clipboardRequestOffer.release()
+      heldCopiedRequestRef.current = null
+    }
+  }, [heldRequest])
+
+  const clipboardRequest = {
+    offered: clipboardRequestOffer.offered,
+    isOpening: isOpeningCopiedRequest,
+    onCopiedText: openCopiedRequest,
+    onDismiss: clipboardRequestOffer.dismiss,
+  }
   const insets = useSafeAreaInsets()
 
   // Convert passports object to array for the IDPage component
@@ -66,8 +148,17 @@ const HomeView = () => {
   const hasAnyPassports = allPassports.length > 0
   const shouldShowIdPage = !failedToLoadPassport && (hasAnyPassports || settings.hasAddedIdBefore)
 
-  // Track which URLs we've already handled for SDK version errors
-  const [versionCheckedParams, setVersionCheckedParams] = useState<QRCodeData | null>(null)
+  const pendingRequest = useMemo((): PendingRequest | null => {
+    if (copiedRequest && copiedRequest.linkingUrl === linkingUrl)
+      return { params: copiedRequest.params, source: "clipboard" }
+    if (deepLinkParams) return { params: deepLinkParams, source: "deeplink" }
+    if (referrerParams) return { params: referrerParams, source: "install_referrer" }
+    if (clipHandoffParams) return { params: clipHandoffParams, source: "app_clip" }
+    return null
+  }, [copiedRequest, linkingUrl, deepLinkParams, referrerParams, clipHandoffParams])
+
+  // Track which requests we've already handled for SDK version errors
+  const [versionCheckedRequest, setVersionCheckedRequest] = useState<PendingRequest | null>(null)
 
   // Add loading state fade animations
   const loaderOpacity = useRef(new Animated.Value(1)).current
@@ -87,24 +178,14 @@ const HomeView = () => {
     return () => subscription.remove()
   }, [])
 
-  useEffect(() => {
-    if (!sdkVersionCheckResult) {
-      return
-    }
-    setShowIncompatibleSdkModal(true)
-
-    router.setParams({
-      sdkVersionCheckResult: undefined,
-    })
-  }, [sdkVersionCheckResult])
-
   // Handle deep link checking here instead of deep link params hook
-  // Will run whenever the deep link params change
+  // Will run whenever the pending request changes
   useEffect(() => {
-    if (!deepLinkParams) {
-      setVersionCheckedParams(null)
+    if (!pendingRequest) {
+      setVersionCheckedRequest(null)
       return
     }
+    const { params } = pendingRequest
 
     setCodeScanHandled(false)
 
@@ -112,13 +193,13 @@ const HomeView = () => {
       // Check both app and SDK version
       const check: VersionCheck = {
         appVersion: true,
-        sdkVersion: !!deepLinkParams.sdkVersion,
+        sdkVersion: !!params.sdkVersion,
       }
 
       const { appVersion, sdkVersion } = await checkVersions(
         check,
         settings.passports?.length ?? 0,
-        deepLinkParams.sdkVersion ?? undefined,
+        params.sdkVersion ?? undefined,
       )
 
       // Handle app version update requirement
@@ -130,18 +211,17 @@ const HomeView = () => {
 
       // Handle SDK version incompatibility
       if (sdkVersion && !sdkVersion.sdkVersionSupported) {
-        if (deepLinkParams.pubkey && deepLinkParams.domain) {
+        if (params.pubkey && params.domain) {
           reportActivity({
-            requestId: deepLinkParams.pubkey,
-            domain: deepLinkParams.domain,
-            scope: deepLinkParams.service?.scope,
-            devMode: deepLinkParams.devMode ?? false,
+            requestId: params.pubkey,
+            domain: params.domain,
+            scope: params.service?.scope,
+            policyId: params.service?.policyId,
+            devMode: params.devMode ?? false,
             status: "failed",
             errorCode: ErrorType.SDK_VERSION_NOT_SUPPORTED,
           })
         }
-        // Show the SDK incompatibility modal
-        setShowIncompatibleSdkModal(true)
         router.setParams({
           sdkVersionCheckResult: JSON.stringify(sdkVersion),
         })
@@ -149,38 +229,47 @@ const HomeView = () => {
       }
 
       // Version checks passed, params are valid
-      setVersionCheckedParams(deepLinkParams)
+      setVersionCheckedRequest(pendingRequest)
     }
 
     checkVersionsAsync()
-  }, [deepLinkParams])
+  }, [pendingRequest])
 
   useEffect(() => {
     if (loaded) {
       SplashScreen.hideAsync()
 
-      if (!versionCheckedParams) {
+      if (!versionCheckedRequest) {
         return
       }
 
+      const { params, source } = versionCheckedRequest
+      const isHandledCopy = handledCopiedRequestRef.current === params
+      if (source === "clipboard" && !isHandledCopy && !canHandleRequest(versionCheckedRequest)) {
+        setIsOpeningCopiedRequest(false)
+        clipboardRequestOffer.complete()
+      }
       if (
         passportsLoaded &&
-        versionCheckedParams.topic &&
-        versionCheckedParams.query &&
-        versionCheckedParams.pubkey &&
-        versionCheckedParams.domain &&
-        versionCheckedParams.service &&
-        getCurrentDeepLinkTopic() !== versionCheckedParams.topic &&
-        !isCodeScanHandled()
+        canHandleRequest(versionCheckedRequest) &&
+        !isCodeScanHandled() &&
+        !isHandledCopy
       ) {
+        if (source === "clipboard") handledCopiedRequestRef.current = params
         setCodeScanHandled(true)
-        setCurrentDeepLinkTopic(versionCheckedParams.topic)
+        setCurrentDeepLinkTopic(params.topic ?? null)
+        if (source === "install_referrer") {
+          markInstallReferrerRequestHandled()
+        }
+        if (source === "app_clip") {
+          markClipHandoffRequestHandled()
+        }
         setTimeout(() => {
-          handleScannedCode(versionCheckedParams as QRCodeData, "deeplink")
+          handleScannedCode(params, source)
         }, 300)
       }
     }
-  }, [loaded, versionCheckedParams, currentPassport, passportsLoaded])
+  }, [loaded, versionCheckedRequest, currentPassport, passportsLoaded])
 
   // Smooth transition from loader to content
   useEffect(() => {
@@ -212,13 +301,15 @@ const HomeView = () => {
         setShowLoader(true)
       }
     } else {
-      setShowLoader(false)
+      setShowLoader(isImportingPassport)
     }
-  }, [currentPassport, settings])
+  }, [currentPassport, settings, isImportingPassport])
 
   useEffect(() => {
     // Handle other initialization logic
-    prepareSrs()
+    prefetchSrs()
+    prefetchFaceMatchModels()
+    deleteUnpackedFaceMatchModels()
     const check: VersionCheck = {
       appVersion: true,
       sdkVersion: false,
@@ -237,13 +328,6 @@ const HomeView = () => {
     })
   }, [])
 
-  // If useEffect to handle param changes - navigate to scan route
-  useEffect(() => {
-    if (scanPassportParam === "true") {
-      router.push("/scan-passport")
-    }
-  }, [scanPassportParam])
-
   const handleAddID = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
     router.push("/scan-passport")
@@ -254,6 +338,53 @@ const HomeView = () => {
       setShowLoader(false)
     }
   }, [failedToLoadPassport])
+
+  const appOutdated = !!sdkVersionCheckResult && requiresAppUpdate(sdkVersionCheckResult)
+
+  // A request that is opening leaves the home screen showing for a few seconds while it connects
+  const [isRequestOpening, setIsRequestOpening] = useState(false)
+  const hadHeldRequestRef = useRef(false)
+  useEffect(() => {
+    if (hadHeldRequestRef.current && !heldRequest) setIsRequestOpening(true)
+    hadHeldRequestRef.current = !!heldRequest
+  }, [heldRequest])
+  useEffect(() => {
+    if (versionCheckedRequest) setIsRequestOpening(true)
+  }, [versionCheckedRequest])
+  useEffect(() => {
+    if (!isRequestOpening) return
+    if (pathname !== "/") {
+      setIsRequestOpening(false)
+      return
+    }
+    const timeout = setTimeout(() => setIsRequestOpening(false), 15000)
+    return () => clearTimeout(timeout)
+  }, [isRequestOpening, pathname])
+
+  const [hasVisitedScan, setHasVisitedScan] = useState(false)
+  useEffect(() => {
+    if (pathname === "/scan-passport") setHasVisitedScan(true)
+  }, [pathname])
+
+  const canAskReportingConsent =
+    isErrorReportingConsentAsked === false &&
+    pathname === "/" &&
+    !heldRequest &&
+    !isOpeningCopiedRequest &&
+    !isRequestOpening &&
+    !showLoader &&
+    !showUpdateAppModal &&
+    !sdkVersionCheckResult &&
+    (hasAnyPassports || hasVisitedScan)
+  const [showReportingConsent, setShowReportingConsent] = useState(false)
+  useEffect(() => {
+    if (!canAskReportingConsent) {
+      setShowReportingConsent(false)
+      return
+    }
+    const timeout = setTimeout(() => setShowReportingConsent(true), 1500)
+    return () => clearTimeout(timeout)
+  }, [canAskReportingConsent])
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -280,7 +411,10 @@ const HomeView = () => {
               onOptions={(id) => console.log("Options for:", id)}
             />
           ) : (
-            <HomeEmptyView canLoadPassport={failedToLoadPassport} />
+            <HomeEmptyView
+              canLoadPassport={failedToLoadPassport}
+              clipboardRequest={clipboardRequest}
+            />
           )}
         </Animated.View>
       )}
@@ -292,28 +426,43 @@ const HomeView = () => {
       )}
 
       <AlertModal
-        visible={showIncompatibleSdkModal}
+        visible={showReportingConsent}
+        onClose={() => setErrorReportingConsent(false)}
+        onAccept={() => setErrorReportingConsent(true)}
+        icon={require("@/assets/images/zkpassport-logo.png")}
+        iconSize={50}
+        title={t("homeView.errorReportingConsent.title")}
+        description={t("homeView.errorReportingConsent.description")}
+        disclaimer={t("homeView.errorReportingConsent.disclaimer")}
+        buttonText={t("homeView.errorReportingConsent.sendReports")}
+        buttonText2={t("homeView.errorReportingConsent.notNow")}
+        description2={true}
+      />
+
+      <AlertModal
+        visible={!!sdkVersionCheckResult}
         onClose={() => {
-          setShowIncompatibleSdkModal(false)
-          // Clear the URL param to prevent modal from showing again on navigation
           router.setParams({ sdkVersionCheckResult: undefined })
         }}
         onAccept={() => {
-          setShowIncompatibleSdkModal(false)
-          // Clear the URL param to prevent modal from showing again on navigation
+          if (appOutdated) {
+            openAppStore()
+          }
           router.setParams({ sdkVersionCheckResult: undefined })
         }}
         icon={require("@/assets/images/zkpassport-logo.png")}
         iconSize={50}
-        title={t("modals.incompatibleSdk.title")}
-        description={t("modals.incompatibleSdk.description", {
-          sdkVersion: sdkVersionCheckResult?.sdkVersion,
-          minVersion: sdkVersionCheckResult?.sdkVersionRangeSupported.min,
-          maxVersion: sdkVersionCheckResult?.sdkVersionRangeSupported.max,
-        })}
-        disclaimer={t("modals.incompatibleSdk.disclaimer")}
-        buttonText={t("ok")}
-        description2={true}
+        title={t(
+          appOutdated ? "modals.incompatibleSdk.updateTitle" : "modals.incompatibleSdk.title",
+        )}
+        description={t(
+          appOutdated
+            ? "modals.incompatibleSdk.updateDescription"
+            : "modals.incompatibleSdk.description",
+        )}
+        disclaimer={appOutdated ? undefined : t("modals.incompatibleSdk.disclaimer")}
+        buttonText={appOutdated ? t("modals.incompatibleSdk.updateButton") : t("ok")}
+        description2={!appOutdated}
       />
     </View>
   )

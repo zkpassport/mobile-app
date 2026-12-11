@@ -1,12 +1,16 @@
 {
   "continue": "Continue",
   "close": "Close",
+  "done": "Done",
   "returnToApp": "Return to app",
   "returnToAppNamed": "Return to {{name}}",
+  "resultSent": "Your result has been sent.",
+  "idNeverLeavesPhone": "Your ID never leaves your phone",
+  "returnToWebsite": "You can now return to the website",
+  "resultSentNamed": "Your result has been sent to <bold>{{name}}</bold>.",
   "loading": "Loading...",
   "slideToVerify": "Slide to verify",
   "time": "Time",
-  "verificationPurpose": "Verification purpose",
   "purpose": "Purpose",
   "refreshApp": "Refresh App",
   "chooseAnotherID": "Choose another ID",
@@ -23,6 +27,7 @@
   "devModeEnabled": "Dev mode enabled",
   "mockPassportsLoadedMessage": "Mock passports loaded successfully",
   "tryAgain": "Try again",
+  "waitingForNetwork": "Waiting for the network… The download continues on its own.",
   "go_back": "Go back",
   "dismiss": "Dismiss",
   "restartApp": "Restart App",
@@ -48,10 +53,29 @@
     "tagline": "Verify your identity privately",
     "whyScanLink": "Why scan my ID?",
     "scanButton": "Scan your ID",
+    "requestWaiting": "Add your ID to continue with the verification for {{domain}}.",
+    "startVerification": "Start verification",
+    "resumeRequest": {
+      "title": "Continue your verification",
+      "description": "Tap to pick up where you left off on the website.",
+      "dismiss": "Dismiss"
+    },
+    "requestPreview": {
+      "addId": "To continue, add your passport or ID card. It stays on your phone."
+    },
     "loadIDs": "Load IDs",
+    "unreadableIds": {
+      "title": "Your saved IDs can't be opened",
+      "description": "This happens when the fingerprint, face or screen lock on this phone changes. The saved IDs can't be recovered. Delete them, then scan your ID again.",
+      "button": "Delete saved IDs",
+      "confirmTitle": "Delete saved IDs?",
+      "confirmDescription": "This can't be undone.",
+      "delete": "Delete",
+      "deleteFailed": "The saved IDs could not be deleted. Try again."
+    },
     "errorReportingConsent": {
       "title": "Help improve ZKPassport",
-      "description": "Help us improve the app by sharing anonymous crash reports.",
+      "description": "Help us improve the app by sharing anonymous crash and usage reports, including from this session.",
       "disclaimer": "These reports never include your identity or any personal details, only technical metadata.",
       "sendReports": "Send reports",
       "notNow": "Not now"
@@ -60,19 +84,19 @@
   "nfcReading": {
     "readyToScan": "Ready to scan",
     "holdPhone": "Hold your phone against your ID.",
-    "readingCommon": "Reading Common Data...",
-    "readingMRZ": "Reading MRZ...",
+    "readingCommon": "Reading your ID...",
+    "readingMRZ": "Reading your details...",
     "readingPhoto": "Reading Photo...",
-    "readingPortrait": "Reading Portrait...",
-    "readingSignature": "Reading Signature...",
-    "readingSecurityOptions": "Reading Security options...",
-    "readingPublicKey": "Reading Public key...",
-    "readingSecurityData": "Reading Security Data...",
+    "readingPortrait": "Reading your photo...",
+    "readingSignature": "Reading security data...",
+    "readingSecurityOptions": "Reading security data...",
+    "readingPublicKey": "Reading security data...",
+    "readingSecurityData": "Reading security data...",
     "authenticating": "Hold still",
-    "authenticationFailed": "Authentication failed",
-    "paceFailed": "PACE Authentication failed, switching to BAC",
-    "readingPhotoDetails": "Reading Photo details...",
-    "passportReadFailed": "ID read failed",
+    "authenticationFailed": "Couldn't connect to the chip",
+    "paceFailed": "Trying another way to connect...",
+    "readingPhotoDetails": "Reading your photo...",
+    "passportReadFailed": "Couldn't read your ID",
     "passportScanned": "ID scanned successfully",
     "scanning": "Scanning...",
     "reading": "Reading...",
@@ -82,24 +106,32 @@
       "title": "Connection lost",
       "retag1": "Place your phone back on your ID to continue",
       "retag2": "Keep your phone steady on the ID",
-      "retag3": "Last attempt - hold phone firmly on ID",
+      "retag3": "Last attempt. Hold your phone firmly on the ID.",
       "maxRetries": "Could not reconnect. Please try again."
     },
     "tagReconnected": "Reconnected! Continuing scan...",
     "tagReconnectedTitle": "Reconnected",
-    "wrongTagRetag": "Wrong tag detected. Place your phone on your ID."
+    "continuing": {
+      "title": "Almost done",
+      "message": "Keep your phone on your ID. The scan continues in a moment."
+    },
+    "wrongTagRetag": "A different chip was detected. Place your phone on your ID."
   },
   "IDSelectedCard": {
-    "title": "ID Selected",
-    "infoText": "Your ID info is stored locally on your phone."
+    "title": "Your ID",
+    "infoText": "Your ID info is stored locally on your phone.",
+    "notAccepted": "Not accepted here"
   },
   "AccessRequestHeader": {
-    "trustedDomain": "Trusted domain",
-    "devMode": "Untrusted domain, continue at your own risk"
+    "trustedDomain": "Verified website",
+    "devMode": "Dev mode",
+    "untrustedOrigin": "Opened from {{origin}}, not {{domain}}. Continue at your own risk",
+    "unverifiedDomain": "Could not verify this website"
   },
   "LoadingOverlay": {
     "verification": "<bold>Verification</bold> in progress",
-    "pleaseKeepPhoneAwake": "Please keep your phone screen on during this process"
+    "pleaseKeepPhoneAwake": "Please keep your phone screen on during this process",
+    "downloadingProofData": "Downloading what your phone needs to check your ID. This happens only once."
   },
   "onboardingModal": {
     "startScan": "Start scan",
@@ -161,266 +193,149 @@
         "cannotBeRecreated": "Cannot be recreated from ID data",
         "yourIdentityRemainsFullyPrivate": "Your identity remains fully private",
         "descriptions": {
-          "notLinkableByAnyone": "Nobody, not the website, not ZKPassport, not the issuing government can link this proof back to you.",
-          "notLinkableAcrossWebsites": "Neither the website, ZKPassport, or the issuing government can link this proof back to you.",
-          "cannotBeRecreated": "Even someone who already has your ID details cannot generate this identifier.",
+          "notLinkableByAnyone": "Nobody, not the website, not ZKPassport, not the issuing government, can link this verification back to you.",
+          "notLinkableAcrossWebsites": "Neither the website, ZKPassport, nor the issuing government can link this verification back to you.",
+          "cannotBeRecreated": "Even someone who already has your ID details cannot recreate this identifier.",
           "yourIdentityRemainsFullyPrivate": "Only the fact that you meet the website's requirement is revealed. Nothing else."
         }
       }
     }
   },
   "UnableToContinue": {
-    "title": "Unable to continue",
-    "description": "You cannot continue because you do not meet the requirements. Your data will remain on your phone and will not be shared."
+    "title": "You can't continue with this ID",
+    "description": "Your ID does not meet the rules below. Nothing about you is revealed."
   },
-  "VerificationCriteriaList": {
-    "title": "Requested Information",
-    "subtitle": "This website asked to verify the following information:"
+  "requested": {
+    "or": "or",
+    "thisWebsite": "this website",
+    "sharedTitle": "Shared with {{name}}",
+    "checksTitle": "Checked privately",
+    "checksHint": "Only a <bold>yes or no</bold> answer is revealed.",
+    "checksHintNothingRevealed": "Nothing about you is revealed, only a <bold>yes or no</bold> answer.",
+    "attachedTitle": "Only valid for",
+    "wallet": "Wallet",
+    "network": "Network",
+    "data": "Data",
+    "acceptedCountries": "Accepted countries ({{total}}): {{countries}}",
+    "excludedCountries": "Blocked countries ({{total}}): {{countries}}",
+    "sanctionsCountryLists": "Checked against sanctions lists from: {{countries}}",
+    "genderValues": {
+      "male": "Male",
+      "female": "Female",
+      "other": "Other"
+    },
+    "fields": {
+      "fullname": "Full name",
+      "firstname": "First name",
+      "lastname": "Last name",
+      "birthdate": "Date of birth",
+      "age": "Age",
+      "gender": "Gender",
+      "nationality": "Nationality",
+      "issuing_country": "ID issued by",
+      "document_type": "ID type",
+      "document_number": "ID number",
+      "expiry_date": "ID expiry date"
+    },
+    "checks": {
+      "sanctions": "You are not on a sanctions list",
+      "facematch": "Your face matches the photo on your ID",
+      "validId": "You hold a valid, unexpired passport or ID card",
+      "age": {
+        "eq": "You are exactly {{value}} years old",
+        "gte": "You are {{value}} or older",
+        "gt": "You are over {{value}}",
+        "lte": "You are {{value}} or younger",
+        "lt": "You are under {{value}}",
+        "range": "You are between {{min}} and {{max}} years old"
+      },
+      "birthdate": {
+        "eq": "You were born on {{value}}",
+        "gte": "You were born on or after {{value}}",
+        "gt": "You were born after {{value}}",
+        "lte": "You were born on or before {{value}}",
+        "lt": "You were born before {{value}}",
+        "range": "You were born between {{min}} and {{max}}"
+      },
+      "expiry_date": {
+        "eq": "Your ID expires on {{value}}",
+        "gte": "Your ID is valid at least until {{value}}",
+        "gt": "Your ID is valid after {{value}}",
+        "lte": "Your ID expires on or before {{value}}",
+        "lt": "Your ID expires before {{value}}",
+        "range": "Your ID expires between {{min}} and {{max}}"
+      },
+      "nationality": {
+        "eq": "You are a citizen of {{value}}",
+        "in": "You are a citizen of an accepted country",
+        "inFew": "You are a citizen of {{countries}}",
+        "out": "Your nationality is not on their blocked list",
+        "outFew": "You are not a citizen of {{countries}}"
+      },
+      "issuing_country": {
+        "eq": "Your ID was issued by {{value}}",
+        "in": "Your ID was issued by an accepted country",
+        "inFew": "Your ID was issued by {{countries}}",
+        "out": "Your ID was not issued by a blocked country",
+        "outFew": "Your ID was not issued by {{countries}}"
+      },
+      "gender": {
+        "eq": "Your gender is {{value}}"
+      },
+      "fullname": {
+        "eq": "Your name is {{value}}"
+      },
+      "firstname": {
+        "eq": "Your first name is {{value}}"
+      },
+      "lastname": {
+        "eq": "Your last name is {{value}}"
+      },
+      "document_type": {
+        "eq": "Your ID is a {{value}}"
+      },
+      "document_number": {
+        "eq": "Your ID number is {{value}}"
+      }
+    }
   },
   "accessRequest": {
+    "memoryTooLow": "Your phone doesn't have enough memory to complete this verification.",
     "privacyLinkText": "Read more on privacy here",
+    "cameraReadIos": "This ID was read by camera on this iPhone. {{recipient}} will see that, and that the phone is an iPhone.",
+    "cameraReadAndroid": "This ID was read by camera on this Android phone. {{recipient}} will see that, and that the phone runs Android.",
     "title": "A website is requesting access to your information",
     "verifying": "Verifying...",
     "keepPhoneAwake": "Please keep your phone screen on during this process",
     "done": "Done!",
     "doneDescription": "You can now return to the website.",
-    "wouldLikeToProve": "Requested information",
     "purpose": "Purpose: {{purpose}}",
-    "domainNotVerified": "We are not able to verify the domain of the website. You may be encountering a connection issue or the website is not trustworthy.",
-    "domainNotVerifiedTitle": "Domain not verified",
-    "domainVerifyingTitle": "Verifying domain...",
-    "domainVerifying": "We're currently verifying the domain of the website is the correct one. Please wait a few seconds.",
+    "domainNotVerified": "We couldn't confirm which website is asking. This may be a connection issue, or the website may not be trustworthy.",
+    "domainNotVerifiedTitle": "Website not verified",
+    "untrustedOriginTitle": "Untrusted website",
+    "untrustedOriginMessage": "This request says it is from {{domain}} but was opened from {{origin}}. Only continue if you are testing your own integration.",
+    "domainVerifyingTitle": "Checking the website...",
+    "domainVerifying": "Confirming which website is asking. This takes a few seconds.",
     "purposeTitle": "Purpose",
     "purposeTooltip": "Why the service needs your information and how it will be used.",
     "usingID": "Using ID",
     "selectID": "Select ID",
-    "criteriaNotMet": "Your ID does not meet this requirement",
-    "criteriaNotMetTitle": "You don't meet the criteria",
-    "criteriaNotMetDescription": "Some of the criteria are not met by your ID",
-    "verifyingSignature": "Verifying signature ({{index}}/2)...",
-    "verifyingIntegrity": "Verifying ID data...",
+    "verifyingSignature": "Checking that your ID is genuine ({{index}}/2)...",
+    "verifyingIntegrity": "Checking your ID details...",
     "verifyingBind": "Linking data...",
-    "verifyingAge": "Verifying age...",
-    "verifyingBirthdate": "Verifying birthdate...",
-    "verifyingDisclose": "Preparing disclosure...",
-    "verifyingExclusionIssuingCountry": "Verifying exclusion of issuing country...",
-    "verifyingExclusionNationality": "Verifying exclusion of nationality...",
-    "verifyingInclusionIssuingCountry": "Verifying inclusion of issuing country...",
-    "verifyingInclusionNationality": "Verifying inclusion of nationality...",
+    "verifyingAge": "Checking your age...",
+    "verifyingBirthdate": "Checking your date of birth...",
+    "verifyingDisclose": "Preparing the details to share...",
+    "verifyingExclusionIssuingCountry": "Checking the issuing country...",
+    "verifyingExclusionNationality": "Checking your nationality...",
+    "verifyingInclusionIssuingCountry": "Checking the issuing country...",
+    "verifyingInclusionNationality": "Checking your nationality...",
     "sendingProof": "Sending results...",
-    "compressingProof": "Compressing proof...",
-    "verifyingExclusionSanctions": "Verifying exclusion from sanctions lists...",
-    "verifyingFaceMatch": "Verifying FaceMatch...",
+    "compressingProof": "Packaging the result...",
+    "verifyingExclusionSanctions": "Checking sanctions lists...",
+    "verifyingFaceMatch": "Checking your face match...",
     "preparingOuterProof": "Preparing the final step...",
     "unverified": "This website is not verified"
-  },
-  "accessItemLabel": {
-    "validId": "You own a valid ID",
-    "result": "Result",
-    "criteria": "Criteria",
-    "yes": "Yes",
-    "no": "You <bold>do not</bold> meet the website's criteria",
-    "passed": "Passed",
-    "failed": "Failed",
-    "birthdate": {
-      "eq": "Were you born on {{date}}?",
-      "disclose": "What is your date of birth?",
-      "range": "Were you born between {{min}} and {{max}}?",
-      "gt": "Were you born after {{date}}?",
-      "gte": "Were you born on or after {{date}}?",
-      "lt": "Were you born before {{date}}?",
-      "lte": "Were you born on or before {{date}}?"
-    },
-    "gender": {
-      "eq": "Are you {{gender}}?",
-      "disclose": "What is your gender?"
-    },
-    "issuing_country": {
-      "eq": "Is your ID issued by {{country}}?",
-      "disclose": "What is the country that issued your ID?",
-      "in": "Was your ID issued by one of {{countries}} countries?",
-      "out": "Was your ID not issued by one of the following countries?"
-    },
-    "nationality": {
-      "eq": "Is your nationality {{country}}?",
-      "disclose": "What is your nationality?",
-      "in": "Are you a citizen of one of the following countries?",
-      "out": "Are you not a citizen of one of the following countries?"
-    },
-    "expiry_date": {
-      "eq": "Is your ID valid until {{date}}?",
-      "disclose": "What is the expiry date of your ID?",
-      "range": "Is your ID valid between {{min}} and {{max}}?",
-      "gt": "Is your ID valid after {{date}}?",
-      "gte": "Is your ID valid on or after {{date}}?",
-      "lt": "Is your ID valid until {{date}}?",
-      "lte": "Is your ID valid until at least {{date}}?"
-    },
-    "age": {
-      "eq": "Are you {{age}} years old?",
-      "range": "Are you between {{min}} and {{max}} years old?",
-      "gt": "Are you older than {{age}} years old?",
-      "gte": "Are you {{age}} years old or older?",
-      "lt": "Are you younger than {{age}} years old?",
-      "lte": "Are you {{age}} years old or younger?",
-      "disclose": "What is your exact age?"
-    },
-    "document_number": {
-      "eq": "Is your document number {{number}}?",
-      "disclose": "What is your document number?"
-    },
-    "document_type": {
-      "eq": "Is your document type a {{type}}?",
-      "disclose": "What type of ID do you have?"
-    },
-    "fullname": {
-      "eq": "Is your full name {{name}}?",
-      "disclose": "What is your full name?"
-    },
-    "firstname": {
-      "eq": "Is your first name {{name}}?",
-      "disclose": "What is your first name?"
-    },
-    "lastname": {
-      "eq": "Is your last name {{name}}?",
-      "disclose": "What is your last name?"
-    },
-    "bind": {
-      "user_address": "Bind your wallet to this verification",
-      "chain": "Attach to a specific blockchain",
-      "custom_data": "Attach data to this verification"
-    },
-    "sanctions": {
-      "question": "Are you listed on any sanctions lists from the selected countries or authorities?"
-    },
-    "facematch": "Are you the person on your ID?"
-  },
-  "accessItemDescription": {
-    "validId": "Nothing else will be revealed",
-    "validId_past": "Nothing else was revealed",
-    "yes": "Yes",
-    "birthdate": {
-      "eq": "Your date of birth will be revealed.",
-      "eq_past": "Your date of birth was revealed",
-      "disclose": "Your date of birth will be revealed.",
-      "disclose_past": "Your date of birth was revealed",
-      "range": "Only <bold>Yes</bold> will be revealed, but not your actual date of birth.",
-      "range_past": "Only <bold>Yes</bold> was revealed, but not your actual date of birth",
-      "gt": "Only <bold>Yes</bold> will be revealed, but not your actual date of birth.",
-      "gt_past": "Only <bold>Yes</bold> was revealed, but not your actual date of birth",
-      "gte": "Only <bold>Yes</bold> will be revealed, but not your actual date of birth.",
-      "gte_past": "Only <bold>Yes</bold> was revealed, but not your actual date of birth",
-      "lt": "Only <bold>Yes</bold> will be revealed, but not your actual date of birth.",
-      "lt_past": "Only <bold>Yes</bold> was revealed, but not your actual date of birth",
-      "lte": "Only <bold>Yes</bold> will be revealed, but not your actual date of birth.",
-      "lte_past": "Only <bold>Yes</bold> was revealed, but not your actual date of birth"
-    },
-    "gender": {
-      "eq": "Your gender will be revealed.",
-      "eq_past": "Your gender was revealed",
-      "disclose": "Your gender will be revealed.",
-      "disclose_past": "Your gender was revealed"
-    },
-    "issuing_country": {
-      "eq": "The country that issued your ID will be revealed.",
-      "eq_past": "The country that issued your ID was revealed",
-      "disclose": "The country that issued your ID will be revealed.",
-      "disclose_past": "The country that issued your ID was revealed",
-      "in": "Only <bold>Yes</bold> will be revealed, but not your actual issuing country.\n\n<bold>List of countries:</bold>\n{{countries}}",
-      "in_past": "Only <bold>Yes</bold> was revealed, but not your actual issuing country\n\n<bold>List of countries:</bold>\n{{countries}}",
-      "out": "Only <bold>Yes</bold> will be revealed, but not your actual issuing country.\n\n<bold>List of countries:</bold>\n{{countries}}",
-      "out_past": "Only <bold>Yes</bold> was revealed, but not your actual issuing country\n\n<bold>List of countries:</bold>\n{{countries}}"
-    },
-    "nationality": {
-      "eq": "Your nationality will be revealed.",
-      "eq_past": "Your nationality was revealed",
-      "disclose": "Your nationality will be revealed.",
-      "disclose_past": "Your nationality was revealed",
-      "in": "Only <bold>Yes</bold> will be revealed, but not your actual nationality.\n\n<bold>List of countries:</bold>\n{{countries}}",
-      "in_past": "Only <bold>Yes</bold> was revealed, but not your actual nationality\n\n<bold>List of countries:</bold>\n{{countries}}",
-      "out": "Only <bold>Yes</bold> will be revealed, but not your actual nationality.\n\n<bold>List of countries:</bold>\n{{countries}}",
-      "out_past": "Only <bold>Yes</bold> was revealed, but not your actual nationality\n\n<bold>List of countries:</bold>\n{{countries}}"
-    },
-    "expiry_date": {
-      "eq": "Your ID's expiry date will be revealed.",
-      "eq_past": "Your ID's expiry date was revealed",
-      "disclose": "Your ID's expiry date will be revealed.",
-      "disclose_past": "Your ID's expiry date was revealed",
-      "range": "Only <bold>Yes</bold> will be revealed, but not your actual expiry date.",
-      "range_past": "Only <bold>Yes</bold> was revealed, but not your actual expiry date",
-      "gt": "Only <bold>Yes</bold> will be revealed, but not your actual expiry date.",
-      "gt_past": "Only <bold>Yes</bold> was revealed, but not your actual expiry date",
-      "gte": "Only <bold>Yes</bold> will be revealed, but not your actual expiry date.",
-      "gte_past": "Only <bold>Yes</bold> was revealed, but not your actual expiry date",
-      "lt": "Only <bold>Yes</bold> will be revealed, but not your actual expiry date.",
-      "lt_past": "Only <bold>Yes</bold> was revealed, but not your actual expiry date",
-      "lte": "Only <bold>Yes</bold> will be revealed, but not your actual expiry date.",
-      "lte_past": "Only <bold>Yes</bold> was revealed, but not your actual expiry date"
-    },
-    "age": {
-      "eq": "Your exact age will be revealed.",
-      "eq_past": "Your exact age was revealed",
-      "range": "Only <bold>Yes</bold> will be revealed, but not your actual age.",
-      "range_past": "Only <bold>Yes</bold> was revealed, but not your actual age",
-      "gt": "Only <bold>Yes</bold> will be revealed, but not your actual age.",
-      "gt_past": "Only <bold>Yes</bold> was revealed, but not your actual age",
-      "gte": "Only <bold>Yes</bold> will be revealed, but not your actual age.",
-      "gte_past": "Only <bold>Yes</bold> was revealed, but not your actual age",
-      "lt": "Only <bold>Yes</bold> will be revealed, but not your actual age.",
-      "lt_past": "Only <bold>Yes</bold> was revealed, but not your actual age",
-      "lte": "Only <bold>Yes</bold> will be revealed, but not your actual age.",
-      "lte_past": "Only <bold>Yes</bold> was revealed, but not your actual age",
-      "disclose": "Your exact age will be revealed.",
-      "disclose_past": "Your exact age was revealed"
-    },
-    "document_number": {
-      "eq": "Your document number will be revealed.",
-      "eq_past": "Your document number was revealed",
-      "disclose": "Your document number will be revealed.",
-      "disclose_past": "Your document number was revealed"
-    },
-    "document_type": {
-      "eq": "Your document type will be revealed (Passport, National ID, or Residence Permit).",
-      "eq_past": "Your document type was revealed (Passport, National ID, or Residence Permit).",
-      "disclose": "Your document type will be revealed (Passport, National ID, or Residence Permit).",
-      "disclose_past": "Your document type was revealed (Passport, National ID, or Residence Permit)."
-    },
-    "fullname": {
-      "eq": "Your full official name will be revealed.",
-      "eq_past": "Your full official name was revealed",
-      "disclose": "Your full official name will be revealed.",
-      "disclose_past": "Your full official name was revealed"
-    },
-    "firstname": {
-      "eq": "Your first name will be revealed.",
-      "eq_past": "Your first name was revealed",
-      "disclose": "Only your first name will be revealed (not including your middle name or secondary given names).",
-      "disclose_past": "Only your first name was revealed (not including your middle name or secondary given names)"
-    },
-    "lastname": {
-      "eq": "Your last name will be revealed.",
-      "eq_past": "Your last name was revealed",
-      "disclose": "Only your last name will be revealed (not including your first or middle names).",
-      "disclose_past": "Only your last name was revealed (not including your first or middle names)"
-    },
-    "bind": {
-      "user_address": "Your wallet address will be linked to this proof.",
-      "user_address_past": "Your wallet address was linked to this proof.",
-      "chain": "The verification will be tied to this blockchain.",
-      "chain_past": "The verification was tied to this blockchain.",
-      "custom_data": "The verification will include the following data: {{data}}.",
-      "custom_data_past": "The verification included the following data: {{data}}."
-    },
-    "sanctions": {
-      "bool": "Only <bold>Yes</bold> will be revealed, no personal or list-matching data is shared.",
-      "bool_past": "Only <bold>Yes</bold> was revealed, no personal or list-matching data was shared.",
-      "all": "Only <bold>Yes</bold> will be revealed, no personal or list-matching data is shared.\n\n<bold>Checking privately</bold> against all available sanctions lists via OpenSanctions API which covers US, EU, UK, Swiss and other sanctions lists",
-      "all_past": "Only <bold>Yes</bold> was revealed, no personal or list-matching data was shared.\n\n<bold>Checking privately</bold> against all available sanctions lists via OpenSanctions API which covers US, EU, UK, Swiss and other sanctions lists",
-      "countries": "Only <bold>Yes</bold> will be revealed, no personal or list-matching data is shared.\n\n<bold>Checking privately</bold> against sanctions lists from the following countries: {{countries}}",
-      "countries_past": "Only <bold>Yes</bold> was revealed, no personal or list-matching data was shared.\n\n<bold>Checking privately</bold> against sanctions lists from the following countries: {{countries}}"
-    },
-    "facematch": "Private FaceMatch performs a liveness check and compares your face against the photo on your ID.",
-    "facematch_past": "Private FaceMatch performed a liveness check and compared your face against the photo on your ID."
   },
   "eventPage": {
     "title": {
@@ -433,25 +348,37 @@
       "lostConnection": "Internet connection lost",
       "deleteId": "The selected ID was deleted successfully",
       "deleteWrong": "Oops! Something went wrong, try again later",
-      "verified": "You're verified!",
+      "verified": "Verification complete",
       "notSuccessful": "Verification not successful",
-      "chipNotDetected": "Chip not detectable",
-      "docNotSupported": "Document not supported"
+      "chipNotDetected": "Chip not detected",
+      "docNotSupported": "Document not supported",
+      "credentialNotAccepted": "ID not accepted",
+      "chipFound": "Your ID has a chip"
     },
     "description": {
       "success": "We've read your ID details correctly. You can now continue with the verification.",
-      "nfcFailed": "We detected the chip in your document, but couldn't complete the scan. The chip may be damaged or not responding correctly.",
+      "successWithRequest": "We've read your ID details correctly. Continuing to the verification for {{domain}}.",
+      "supportUnknown": "Your ID was read, but we couldn't confirm it's supported yet. This happens when you're offline, or when we don't support the issuer yet. We'll check again the next time you use it.",
+      "nfcFailed": "We found the chip but couldn't finish reading it. Hold your phone still on the ID and try again.",
       "notSupported": "This document isn't supported yet due to missing information from the issuing authority. We've saved it in the app anyway, keep an eye on the app for updates.",
-      "notSupportedIntent": "It's not possible to generate a verification proof because the issuing authority's certificate isn't currently supported.",
-      "expiredId": "Your ID has expired, so you can't generate a verification. Please scan an up-to-date ID to continue with the verification process.",
+      "notSupportedIntent": "This ID can't be used yet because its issuing authority isn't supported.",
+      "expiredId": "Your ID has expired, so it can't be used for verification. Scan a valid ID to continue.",
       "somethingWrong": "The app couldn't continue because the connection was interrupted.",
       "lostConnection": "Your internet connection was interrupted.",
       "deleteId": "The selected ID was deleted successfully",
       "deleteWrong": "Oops! Something went wrong, try again later",
-      "verified": "Your information met all the required criteria. The verification was successful.",
-      "notSuccessful": "You didn't meet the verification requirements, so you won't be able to proceed. This may limit access to certain content, features, or services.",
-      "chipNotDetected": "We couldn't detect the chip in your document. It may be damaged or unreadable.",
-      "docNotSupported": "This ID doesn't contain an NFC chip, so it can't be used with this app."
+      "verified": "Your ID met all the requirements.",
+      "notSuccessful": "You didn't meet the verification requirements, so you won't be able to proceed.",
+      "chipNotDetected": "We couldn't detect the chip in your ID. Take off any phone case, hold the phone flat against the ID and try again.",
+      "docNotSupported": "This ID doesn't contain an NFC chip, so it can't be used with this app.",
+      "cameraScan": "Your passport details were read from the photo page. It was confirmed with your face scan.",
+      "credentialNotAccepted": "This service only accepts IDs read from their chip. The ID you added was read from its photo page, so it can't be used here. Add a passport or ID card with a chip to continue.",
+      "credentialNotAcceptedNone": "This service can't accept an ID from this app yet.",
+      "credentialNotAcceptedNationality": "This request asks about your nationality, which the ID you added doesn't show. A driving licence, and some ID cards read by camera, don't. Add a passport or a national ID card to continue.",
+      "credentialNotAcceptedSalted": "This request needs an ID read from its chip. Add a passport or ID card with a chip to continue.",
+      "credentialNotAcceptedCameraOnly": "This service only accepts IDs read with the camera. Add your ID by camera to continue.",
+      "credentialNotAcceptedScheme": "This service doesn't accept the way your IDs were read. Add another passport or ID card to continue.",
+      "chipFound": "Reading the chip proves your government issued this ID, which more services accept. Next, hold your phone against the ID to read it. If the chip can't be read, you can use the camera read instead."
     },
     "secondaryText": {
       "somethingWrong": "Please <bold>refresh the app</bold> to continue.",
@@ -503,6 +430,28 @@
     "successfullyCompleted": "<bold>Private FaceMatch</bold> completed successfully",
     "facialDataSecure": "Your facial data stays securely on your device.",
     "generatingAttestation": "Processing...",
+    "download": {
+      "title": "Preparing Private FaceMatch",
+      "description": "Downloading the face verification data ({{size}} MB). This happens only once.",
+      "failed": "The download failed. Check your connection and try again.",
+      "noSpace": "Not enough free storage. Free up {{size}} MB and try again."
+    },
+    "onboarding": {
+      "title": "Private FaceMatch",
+      "description": "Next, a quick face scan to confirm this ID is yours. Doing it now saves a step later. Your face never leaves your phone.",
+      "descriptionRequired": "Next, a quick face scan to confirm this ID is yours. Your face never leaves your phone.",
+      "start": "Continue with FaceMatch",
+      "skip": "Skip for now",
+      "failedTitle": "We could not finish the face check"
+    },
+    "attestationErrors": {
+      "playServices": "Update Google Play and sign in to it, then try again.",
+      "notFromPlay": "Install ZKPassport from Google Play to use face check.",
+      "network": "No internet connection. Check it and try again.",
+      "tryLater": "Device check is unavailable right now. Try again in a few minutes.",
+      "unsupportedDevice": "This phone lacks the secure hardware face check needs.",
+      "unknown": "We couldn't verify this phone. Try again."
+    },
     "debug": {
       "leftEye": "L Eye",
       "rightEye": "R Eye",
@@ -523,7 +472,6 @@
     "idSelected": "ID Selected",
     "unknown": "Unknown",
     "delete": "Delete verification",
-    "informationShared": "Information Shared",
     "noVerificationTitle": "No verifications yet",
     "noVerificationDescription": "Next time you go through a verification, it will appear here in your history.",
     "today": "Today",
@@ -532,17 +480,17 @@
   "modals": {
     "checkPassport": {
       "title": {
-        "passport": "Check your Passport",
-        "idCard": "Check your National ID",
-        "residencePermit": "Check your Residence Permit"
+        "passport": "Does your passport have a chip?",
+        "idCard": "Does your ID card have a chip?",
+        "residencePermit": "Does your residence permit have a chip?"
       },
       "description": {
-        "passport": "Make sure your Passport has the <bold>NFC symbol</bold>, typically <bold>on the front cover</bold>.",
-        "idCard": "Make sure your ID has the <bold>NFC symbol</bold>, usually on the <bold>front or back of the card</bold>.",
-        "residencePermit": "Make sure your Residence Permit has the <bold>NFC symbol</bold>, usually on the <bold>front or back of the card</bold>."
+        "passport": "Look for this symbol, usually on the front cover.",
+        "idCard": "Look for this symbol, usually on the front or back of the card.",
+        "residencePermit": "Look for this symbol, usually on the front or back of the card."
       },
-      "yesIHaveIt": "Yes, I have it",
-      "noIDontHaveIt": "No, I don't have it"
+      "yesIHaveIt": "Yes",
+      "noIDontHaveIt": "No"
     },
     "deleteID": {
       "title": "Delete ID?",
@@ -562,13 +510,17 @@
       "apply_other": "Apply ({{count}})"
     },
     "incompatibleSdk": {
-      "title": "Incompatible SDK Version",
-      "description": "The service you are trying to connect to is using SDK version {{sdkVersion}} while this app supports version {{minVersion}} to {{maxVersion}}. The service needs to update to a supported version.",
-      "disclaimer": "You can contact the service's support team and ask them to upgrade their integration"
+      "title": "Incompatible Version",
+      "description": "The service you're connecting to is using an older version of ZKPassport that's no longer compatible with this app.",
+      "disclaimer": "Please contact the service's support team and ask them to upgrade their integration",
+      "updateTitle": "Update Required",
+      "updateDescription": "The service you're connecting to requires a newer version of ZKPassport. Please update the app to the latest version to continue.",
+      "updateButton": "Update App"
     },
     "certificateMissing": {
       "title": "Certificate Missing",
       "description": "Our certificate registry does not currently support this ID. You can help us add support for this ID by sending a report. No sensitive data will be sent.",
+      "cameraInstead": "You can still add it by reading its printed page with the camera.",
       "sendReport": "Send Report",
       "notNow": "Not now"
     },
@@ -578,9 +530,16 @@
     },
     "errorReport": {
       "title": "Error Report Has Been Sent",
-      "description": "Thank you for helping us improve the app. We'll use this information to fix the issue.",
+      "description": "Thank you for helping us improve the app. If you contact us for help, give us the error ID below.",
+      "errorId": "Error ID",
       "dismiss": "Dismiss"
     }
+  },
+  "updates": {
+    "updateRequired": "Update Required",
+    "newVersion": "A new version of ZKPassport is available. Please update to the latest version (v{{version}} or higher) to continue using the app.",
+    "mandatory": "This update is required to maintain access and ensure compatibility.",
+    "update": "Update Now"
   },
   "passportView": {
     "yourIDs": "Your IDs",
@@ -596,7 +555,8 @@
     "documentType": {
       "passport": "Passport",
       "idCard": "National ID",
-      "residencePermit": "Residence Permit"
+      "residencePermit": "Residence Permit",
+      "drivingLicense": "Driver's License"
     },
     "idIsGenuine": "ID is Genuine",
     "name": "Name",
@@ -608,6 +568,7 @@
     "passportNumber": "ID Number",
     "passportExpiry": "ID Expiry Date",
     "unsupportedMessage": "This ID can't be used for verification yet because the country's certificate is not available.",
+    "verifiedByCamera": "Verified by camera",
     "expiredMessage": "This ID is expired and can't be used for verification."
   },
   "scanning": {
@@ -625,6 +586,136 @@
       "residencePermit": {
         "title": "Residence Permit",
         "description": "Document/card that verifies a foreign national's residence"
+      },
+      "drivingLicense": {
+        "title": "Driver's License",
+        "description": "US or Canadian driver's license, read from its barcode"
+      },
+      "issuedBy": "Issued by {{country}}",
+      "blocked": {
+        "chipless": {
+          "title": "A chip is needed for this request",
+          "description": "{{domain}} only accepts IDs read from their chip, and this {{document}} doesn't have one, so it can't be used here. You can still add it for services that accept a camera read."
+        },
+        "chipUnverifiable": {
+          "title": "This chip can't be verified yet",
+          "description": "{{domain}} only accepts IDs read from their chip. We can't verify the chip of this kind of {{document}} from {{country}} yet, so it can't be used here. You can still add it by reading it with the camera, for services that accept that."
+        },
+        "policy": {
+          "title": "This ID can't be used here",
+          "description": "{{domain}} doesn't accept the way this {{document}} would be verified. Choose another ID to continue."
+        },
+        "unsupported": {
+          "title": "This ID can't be read yet",
+          "description": "This kind of {{document}} from {{country}} can't be used with this app yet. Choose another ID if you have one."
+        },
+        "addAnyway": "Add it anyway",
+        "yourCountry": "your country"
+      },
+      "recommended": "Recommended",
+      "noneOfThese": "I don't have any of these",
+      "none": {
+        "title": "No other IDs from {{country}} yet",
+        "description": "ZKPassport can't read other IDs from {{country}} yet. If you have an ID from another country, choose that country instead.",
+        "emptyTitle": "IDs from {{country}} can't be read yet",
+        "emptyDescription": "ZKPassport can't read IDs from {{country}} yet. If you have an ID from another country, choose that country instead.",
+        "chooseCountry": "Choose another country",
+        "close": "Close"
+      },
+      "aadhaar": {
+        "title": "Aadhaar",
+        "description": "Scan the Secure QR code on your Aadhaar card, letter or the mAadhaar app"
+      }
+    },
+    "regularPassport": {
+      "back": "Back",
+      "camera": {
+        "passport": {
+          "step": "PHOTO PAGE",
+          "find": {
+            "title": "Show the photo page",
+            "hint": "Lay it flat and hold the phone steady"
+          },
+          "tilt": {
+            "title": "Pick it up and tilt it",
+            "hint": "Slowly toward you and back · {{seconds}}s"
+          }
+        },
+        "card": {
+          "frontStep": "STEP 1 OF 2 · FRONT",
+          "front": {
+            "title": "Show the front",
+            "hint": "Hold it by the edge, inside the frame"
+          },
+          "backStep": "STEP 2 OF 2 · BACK",
+          "back": {
+            "title": "Now the back",
+            "hint": "Turn the card over, same grip"
+          },
+          "tilt": {
+            "title": "Tilt it slowly",
+            "hint": "Toward you and back · {{seconds}}s"
+          }
+        },
+        "tiltSlower": {
+          "title": "A little slower",
+          "hint": "About a second each way · {{seconds}}s"
+        },
+        "finishing": {
+          "title": "Checking security features",
+          "hint": "Hold it still for a moment"
+        },
+        "sdk": {
+          "occlusion": "Keep your fingers on the edge",
+          "tilt": "Keep tilting slowly",
+          "nextPage": "Turn the card over"
+        }
+      },
+      "preparing": "Getting the camera ready",
+      "loading": "Loading… {{progress}}%",
+      "initializing": "Almost ready...",
+      "scanning": "Reading your passport...",
+      "noData": "No passport data could be read. Try again with better lighting.",
+      "cancelled": "Scan cancelled",
+      "error": "The passport could not be read",
+      "rejectedTitle": "Passport not verified",
+      "rejectedDescription": "The scan did not pass the document checks, so it was not added.",
+      "rejections": {
+        "not_found": "The document wasn't found in the frame: the picture shows what the camera saw. Keep only the page or side asked for inside the frame, with nothing over it, and try again.",
+        "mrz_missing": "The code lines (the ones with <<<) could not be read.",
+        "document_type": "The document type was not recognised.",
+        "mrz_invalid": "The code lines (the ones with <<<) were not read correctly. Hold the document flat in even light and try again.",
+        "text_invalid": "The printed details do not match the code lines (the ones with <<<).",
+        "text_unread": "Some printed details could not be read clearly: {{fields}}. Keep the whole page inside the frame, flat and in even light, with no glare over them, and try again.",
+        "image_quality": "The image was too blurry, dark or small. Hold the document flat in good light.",
+        "occluded": "Part of the page was covered. Hold the document by its edges and keep everything else off it.",
+        "expired": "The document has expired.",
+        "authenticity_failed": "The security features of the page could not be verified.",
+        "authenticity_timeout": "The tilt check did not finish in time. When the app asks, pick the document up by its edges and tilt it slowly, following the animation, until it says it is done.",
+        "authenticity_unavailable": "This version of the app can't verify the page's security features.",
+        "verification_missing": "The document checks did not run.",
+        "no_clean_read": "The page could not be read cleanly. Lay it flat under even light, with nothing on it, and try again.",
+        "portrait_missing": "The photo on the document could not be read. Keep the whole page with the photo in the frame, without glare on the photo, and try again.",
+        "mrz_format": "The code lines on this card (the ones with <<<) are in a layout the app can't use yet.",
+        "sides_mismatch": "The back of the card did not match its front. Scan both sides of the same card, front first.",
+        "authenticity_unchecked": "The app can't check this card's security features yet, so it can't be added with the camera.",
+        "document_not_live": "The picture looked like a copy of the page rather than the document itself. Flickering LED or dimmed lights put stripes across the picture that look the same: scan it in daylight or under a plain lamp, and try again.",
+        "device_integrity": "This phone appears to be modified (jailbroken or rooted) or to be using a virtual camera, so IDs can't be added with the camera on it.",
+        "issuer_unsupported": "IDs from this issuer can't be added by camera. If you have another ID, such as a passport, add that instead.",
+        "printed_unsupported": "This card can't be added by camera yet. If you have another ID, such as a passport, add that instead.",
+        "printed_unread": "Some details on the card could not be read: its number, name, date of birth or expiry date. Hold the card flat in even light, with nothing over it, and try again. Cards whose name is printed only in a non-Latin script can't be added yet.",
+        "barcode_missing": "The barcode on the back of the license was not read. Turn the card over when asked, keep the whole barcode inside the frame, flat and without glare, and try again.",
+        "barcode_invalid": "The barcode on the back of the license could not be used. Only US and Canadian licenses with a valid expiry date can be added."
+      },
+      "unreadFields": {
+        "name": "name",
+        "dateOfBirth": "date of birth",
+        "documentNumber": "passport number"
+      },
+      "card": {
+        "scanning": "Reading your card...",
+        "error": "The card could not be read",
+        "rejectedTitle": "Card not verified"
       }
     },
     "prepareID": {
@@ -633,6 +724,10 @@
       "idCard": "Lay your <bold>ID face up</bold> on a flat surface. When you're ready press <em>[Start scan]</em> and slowly move your phone over your ID as shown above.",
       "residencePermit": "Lay your <bold>ID face up</bold> on a flat surface. When you're ready press <em>[Start scan]</em> and slowly move your phone over your ID as shown above.",
       "startScan": "Start scan"
+    },
+    "checkingID": {
+      "title": "Checking your ID",
+      "description": "Your ID was read. We are checking that it works with the app."
     },
     "getReadyToScan": {
       "title": "Get ready to scan",
@@ -707,6 +802,10 @@
         "description": "This ID is already linked to your account. To continue, scan a different valid ID or use the one already linked.",
         "chooseAnother": "Choose another ID"
       },
+      "duplicateWithChip": {
+        "title": "Already added with its chip",
+        "description": "This ID is already in the app, verified through its chip. A camera read of it would add nothing, so use the one already added."
+      },
       "mrzTimeout": {
         "title": "Code not detected",
         "description": "Please make sure your ID has the code and that it is fully visible.",
@@ -715,7 +814,7 @@
       "nfcDisabled": {
         "title": "Turn on NFC to continue",
         "description": "To scan the chip inside your ID, you need to enable NFC in your device settings.",
-        "disclaimer": "Click the button below or go to Settings > Connections > NFC and switch it on, then return to the app.",
+        "disclaimer": "Tap the button below or go to Settings > Connections > NFC and switch it on, then return to the app.",
         "enableNFC": "Enable NFC"
       },
       "nfcReady": {
@@ -724,14 +823,14 @@
         "startScan": "Start scan"
       },
       "mrzScanFailed": {
-        "title": "MRZ Scan Failed",
-        "description": "There was an issue reading your document's MRZ data.",
+        "title": "Couldn't read the code",
+        "description": "We couldn't read the lines of code at the bottom of your ID.",
         "sendReport": "Send Report",
         "enterManually": "Enter Manually"
       },
       "nfcSystemFailure": {
         "title": "NFC isn't working on your device",
-        "description": "Your phone NFC reader has stopped responding, so the app cannot continue with the scan.\n\nIf the problem persists, <bold>please restart your device and try again.</bold>"
+        "description": "Your phone's NFC reader has stopped responding, so the scan can't continue.\n\nIf the problem persists, <bold>please restart your device and try again.</bold>"
       },
       "wifiInterference": {
         "title": "Connection unstable",
@@ -740,7 +839,36 @@
     },
     "tryAgain": "Try again",
     "howToCheck": "How to check for the NFC symbol?",
-    "attemptOf": "Attempt {{attempt}} of {{max}}"
+    "attemptOf": "Attempt {{attempt}} of {{max}}",
+    "chooseCountry": {
+      "suggested": "Suggested",
+      "allCountries": "All countries",
+      "title": "Which country issued your ID?",
+      "description": "We'll tell you how it can be read before you start.",
+      "search": "Search countries",
+      "notListed": "My country isn't listed"
+    },
+    "readPhotoPageInstead": "Read it with the camera instead",
+    "useCameraRead": "Use the camera read instead",
+    "readChip": "Read the chip",
+    "noChip": "My ID has no chip",
+    "idRead": "ID read",
+    "idAdded": "ID added",
+    "aadhaar": {
+      "title": "Scan your Aadhaar QR code",
+      "description": "Use the Secure QR code printed on your Aadhaar card or letter, or take a screenshot of the QR code in the mAadhaar app and choose it here. You will then scan your face to match the photo in the QR code.",
+      "scanCard": "Scan card or letter",
+      "chooseScreenshot": "Choose mAadhaar screenshot",
+      "cameraHint": "Fit the QR code inside the frame and hold steady. Tap to focus.",
+      "errors": {
+        "not_aadhaar": "This is not an Aadhaar Secure QR code. Use the large QR code on the card, letter or mAadhaar app.",
+        "unknown_key": "This QR code was not signed by a UIDAI key that ZKPassport knows yet. Please try again later, or use the QR code in the mAadhaar app.",
+        "noQrInImage": "No QR code was found in this image. Choose a screenshot that shows the whole QR code.",
+        "keys_unavailable": "UIDAI's keys could not be loaded. Check your connection and try again.",
+        "unreadable": "The QR code could not be read. Please try again.",
+        "signedOn": "(QR code signed on {{date}}.)"
+      }
+    }
   },
   "qrScanner": {
     "lightOn": "Light on",
@@ -762,7 +890,9 @@
       "enableDevMode": "Enable Developer Mode",
       "enableDevModeDescription": "This lets you skip the passport scanning step and utilize simulated data.",
       "loading": "Loading mock passports...",
-      "deleting": "Deleting mock passports..."
+      "deleting": "Deleting mock passports...",
+      "localCircuitsUrl": "Local circuits URL",
+      "localCircuitsUrlDescription": "Fetch circuits from a computer on the same Wi-Fi instead of the CDN (run `npm run serve-circuits` in the circuits repo). Leave empty for the CDN."
     },
     "whatsNext": {
       "back": "Back",
@@ -771,7 +901,7 @@
       "steps": {
         "1": {
           "title": "Start a verification",
-          "description": "When a website asks for proof (e.g. age, nationality, name), simply scan the QR code or click the button to begin."
+          "description": "When a website asks you to verify something, like your age, nationality or name, scan the QR code or tap the button to begin."
         },
         "2": {
           "title": "Review and approve",
@@ -892,7 +1022,7 @@
   },
   "permissions": {
     "cameraTitle": "Camera Permission Required",
-    "cameraMessage": "We need access to your camera to scan QR codes and the MRZ on your ID. Please enable camera access in your device settings.",
+    "cameraMessage": "We need access to your camera. Please enable camera access in your device settings.",
     "biometricTitle": "Biometric Authentication",
     "biometricNotAvailable": "Biometric authentication is not available on this device.",
     "biometricNotEnrolled": "Please set up biometric authentication (such as Face ID or Touch ID) in your device settings to protect your ID data.",
@@ -906,27 +1036,31 @@
     "understood": "Understood"
   },
   "errors": {
-    "proofGenerationError": "Proof Generation Error",
+    "proofGenerationError": "Verification error",
     "oldUnsupportedZKRPassport": "Outdated Test Data",
     "oldUnsupportedZKRPassportDescription": "Your test data is outdated and no longer supported. Please reload the mock passports.",
-    "cscNotFound": "Certificate Not Found",
+    "cscNotFound": "Issuer not supported yet",
     "unsupportedPassport": "Unsupported ID",
     "cscNotFoundSendReport": "Send Report",
-    "cscNotFoundDescription": "Our certificate registry does not currently support this ID. You can help us add support for this ID by sending a report. No sensitive data will be sent.",
-    "unsupportedPassportDescription": "Unfortunately your ID uses a signing algorithm that we don't support yet.",
+    "cscNotFoundDescription": "We can't check IDs from this issuer yet. You can help us add support by sending a report. No personal details are sent.",
+    "unsupportedPassportDescription": "This ID uses a security method we don't support yet.",
     "documentNumberRequired": "Document number is required",
     "dateOfBirthRequired": "Date of birth is required",
     "invalidDateFormat": "Invalid date format",
     "invalidDate": "Invalid date",
     "dateOfExpiryRequired": "Date of expiry is required",
     "facematch": {
-      "appAttestNotSupported": "App attestation is not supported on this device"
+      "appAttestNotSupported": "The face check isn't available on this device"
+    },
+    "download": {
+      "noSpaceTitle": "Not enough storage",
+      "noSpace": "Free up some space on your phone and try again."
     }
   },
   "errorTitle": "Unexpected Error",
   "errorMessage": "An unexpected error occurred. The app needs to restart.",
   "restart": "Restart",
   "memoryWarningTitle": "Low Memory Warning",
-  "memoryWarning": "Your device may not have enough memory to generate proofs. This could cause the app to crash. Would you like to continue anyway?",
+  "memoryWarning": "Your phone may not have enough memory to complete the verification. The app could crash. Continue anyway?",
   "error": "Error"
 }

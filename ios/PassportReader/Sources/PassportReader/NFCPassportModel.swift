@@ -432,7 +432,9 @@ public class NFCPassportModel {
         }
 
         let data = Data(sod.body)
-        let cert = try OpenSSLUtils.getX509CertificatesFromPKCS7( pkcs7Der: data ).first!
+        guard let cert = try OpenSSLUtils.getX509CertificatesFromPKCS7( pkcs7Der: data ).first else {
+            throw OpenSSLError.UnableToGetX509CertificateFromPKCS7("SOD contains no document signing certificate")
+        }
         self.certificateSigningGroups[.documentSigningCertificate] = cert
 
         if let masterListURL = masterListURL {
@@ -543,7 +545,9 @@ public class NFCPassportModel {
                 if let range = line.range(of: "[HEX DUMP]:") {
                     let val = line[range.upperBound..<line.endIndex]
                     if currentDG != "", let id = Int(currentDG, radix:16) {
-                        sodHashes[dgList[id]] = String(val)
+                        if dgList.indices.contains(id) {
+                            sodHashes[dgList[id]] = String(val)
+                        }
                         currentDG = ""
                     }
                 }

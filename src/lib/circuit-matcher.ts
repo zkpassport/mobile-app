@@ -11,10 +11,16 @@ import {
   getNowTimestamp,
   getSanctionsExclusionCheckCircuitInputs,
   getCscaForPassportAsync,
+  getOuterCircuitName,
+  getAadhaarOuterCircuitName,
+  getAttestedOuterCircuitName,
   NullifierType,
   evaluateOPRF,
   OPRF_ZERO_PROOF,
   OPRF_DEFAULT_KEY_ID,
+  getCurrentDateFromAttestedIdProof,
+  getNumberOfPublicInputs,
+  getProofData,
 } from "@zkpassport/utils"
 import {
   CircuitError,
@@ -41,11 +47,13 @@ import {
   getDiscloseCircuitInputs,
   getExpiryDateCircuitInputs,
   isIDSupported,
+  TargetExistsError,
 } from "@zkpassport/utils"
 import type {
   PassportViewModel,
   Query,
   IDCredential,
+  PackagedCertificatesFile,
   PackagedCircuit,
   CommittedInputs,
   DisclosureCircuitName,
@@ -60,14 +68,20 @@ import type {
 } from "@zkpassport/utils"
 import { getCountryFromWeightedSum } from "@zkpassport/utils"
 import { hasRequestedAccessToField } from "./credentials"
-import { RegistryClient } from "@zkpassport/registry"
-// import { MockRegistryClient as RegistryClient } from "@zkpassport/registry/mock"
+import type { RegistryClient } from "@zkpassport/registry"
+import { getSanctionsBuilder } from "@/lib/sanctions"
 import AsyncStorage from "@react-native-async-storage/async-storage"
 import { CIRCUIT_VERSION, RPC_URL } from "./constants"
+import { hasSingleBaseProof } from "./chiplessPassport"
+import { isAadhaarPassport } from "@zkpassport/utils"
+import { getStoredStrictAttestation } from "@/services/facematch/attestation"
 import { Platform } from "react-native"
-import * as FileSystem from "expo-file-system"
+import * as FileSystem from "expo-file-system/legacy"
 import { MySettings } from "@/context/SettingsContext"
-import { AttestationContainer } from "@/services/facematch/facematch"
+import {
+  ATTESTED_ID_ATTESTATION_MAX_AGE_MS,
+  AttestationContainer,
+} from "@/services/facematch/facematch"
 import {
   generateCircuitInputs as generateFacematchCircuitInputs,
   getCredentialCertificateInfo,
@@ -88,17 +102,19 @@ const CIRCUIT_MANIFEST_FILE_PATH = FileSystem.cacheDirectory + "zkpassport_circu
 
 /**
  * Checks the manifest version and returns the manifest and version
+ * @param registryClient - The registry client to fetch the manifest with
  * @param manifestRef - The manifest to check, if not provided, it will be fetched from the registry
  * @returns The manifest and version
  */
 export async function checkManifestVersion(
+  registryClient: RegistryClient,
   manifestRef?: CircuitManifest,
 ): Promise<{ circuitManifest: CircuitManifest; circuitVersion: `${number}.${number}.${number}` }> {
-  let circuitManifest = manifestRef ?? (await getCircuitManifest())
+  let circuitManifest = manifestRef ?? (await getCircuitManifest(registryClient))
   const circuitVersion = await getCircuitVersion(circuitManifest)
   if (circuitVersion !== circuitManifest.version) {
     console.log("Circuit version mismatch, getting new manifest")
-    circuitManifest = await getCircuitManifest(circuitVersion)
+    circuitManifest = await getCircuitManifest(registryClient, circuitVersion)
   }
 
   return { circuitManifest, circuitVersion }
@@ -115,6 +131,7 @@ export async function checkDuplicateProofs(
   circuitVersion: string,
   storedSettings: MySettings,
   id: string,
+  passport?: PassportViewModel,
 ): Promise<ProofResult[]> {
   let baseSubproofs: ProofResult[] =
     storedSettings.baseSubproofs && storedSettings.baseSubproofs[id]
@@ -122,6 +139,13 @@ export async function checkDuplicateProofs(
       : []
   // Remove any duplicate proofs and keep only the ones from the same version
   baseSubproofs = filterDuplicateProofs(baseSubproofs).filter((x) => x.version === circuitVersion)
+
+  if (passport && hasSingleBaseProof(passport)) {
+    const baseName = isAadhaarPassport(passport) ? "aadhaar_id" : "attested_id"
+    const attestedIdCount = baseSubproofs.filter((x) => x.name?.startsWith(baseName)).length
+    if (attestedIdCount !== 1 || baseSubproofs.length !== 1) return []
+    return isAttestedIdProofStale(baseSubproofs[0]) ? [] : baseSubproofs
+  }
 
   // Check the names of the proofs, make sure there is only one DSC, one ID, and one integrity proof
   const dscCount = baseSubproofs.filter((x) => x.name?.includes("sig_check_dsc")).length
@@ -136,11 +160,24 @@ export async function checkDuplicateProofs(
   return baseSubproofs
 }
 
-export async function getCircuitManifest(version?: string): Promise<CircuitManifest> {
-  const registry = new RegistryClient({
-    chainId: 1,
-  })
-  return registry.getCircuitManifest(undefined, {
+/**
+ * An attested_id proof carries its attestation's date, which the verifier takes for 30 days. Once
+ * it is older than the app proves with, the proof is made again, from the attestation a newer
+ * face scan stored.
+ */
+function isAttestedIdProofStale(proof: ProofResult): boolean {
+  if (!proof.name?.startsWith("attested_id")) return false
+  const date = getCurrentDateFromAttestedIdProof(
+    getProofData(proof.proof as string, getNumberOfPublicInputs(proof.name)),
+  )
+  return !date || Date.now() - date.getTime() > ATTESTED_ID_ATTESTATION_MAX_AGE_MS
+}
+
+export async function getCircuitManifest(
+  registryClient: RegistryClient,
+  version?: string,
+): Promise<CircuitManifest> {
+  return registryClient.getCircuitManifest(undefined, {
     version: version,
     validate: false,
   })
@@ -196,10 +233,18 @@ export function parseObsoleteCircuitName(circuitName: string): string {
 export async function getPackagedCircuit(
   circuitName: string,
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
 ): Promise<PackagedCircuit> {
-  const registry = new RegistryClient({
-    chainId: 1,
-  })
+  if (!circuitManifest.circuits[circuitName]) {
+    throw new CircuitError(
+      CircuitErrorSubType.CircuitNotFound,
+      `Circuit not found: ${circuitName}`,
+      {
+        circuit_name: circuitName,
+        error_details: "Circuit not found in manifest",
+      },
+    )
+  }
   const cachedVersion = await getCachedCircuitManifest()
   // Get new version if different from cached version
   if (
@@ -209,7 +254,7 @@ export async function getPackagedCircuit(
         circuitManifest.circuits[circuitName].hash)
   ) {
     console.log("Getting new version of circuit", circuitName)
-    const packagedCircuit = await registry.getPackagedCircuit(circuitName, circuitManifest, {
+    const packagedCircuit = await registryClient.getPackagedCircuit(circuitName, circuitManifest, {
       // TODO: re-enable when the issue with keccak outer proofs vkey hash is fixed
       validate: false,
     })
@@ -225,9 +270,9 @@ export async function getPackagedCircuit(
       } else {
         console.log("No cached version, using current version", CIRCUIT_VERSION)
         // If no cached version, use the current version set in the constants
-        const newPackagedCircuit = await registry.getPackagedCircuit(
+        const newPackagedCircuit = await registryClient.getPackagedCircuit(
           circuitName,
-          await getCircuitManifest(CIRCUIT_VERSION),
+          await getCircuitManifest(registryClient, CIRCUIT_VERSION),
           // TODO: re-enable when the issue with keccak outer proofs vkey hash is fixed
           {
             validate: false,
@@ -281,38 +326,72 @@ export async function getCircuitVersion(
 export async function getOuterCircuit(
   numberOfDisclosureProofs: number,
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   evm = false,
+  singleBaseProof?: "attested_id" | "aadhaar_id",
 ): Promise<PackagedCircuit> {
-  switch (numberOfDisclosureProofs) {
-    case 1:
-      return getPackagedCircuit(evm ? "outer_evm_count_4" : "outer_count_4", circuitManifest)
-    case 2:
-      return getPackagedCircuit(evm ? "outer_evm_count_5" : "outer_count_5", circuitManifest)
-    case 3:
-      return getPackagedCircuit(evm ? "outer_evm_count_6" : "outer_count_6", circuitManifest)
-    case 4:
-      return getPackagedCircuit(evm ? "outer_evm_count_7" : "outer_count_7", circuitManifest)
-    case 5:
-      return getPackagedCircuit(evm ? "outer_evm_count_8" : "outer_count_8", circuitManifest)
-    case 6:
-      return getPackagedCircuit(evm ? "outer_evm_count_9" : "outer_count_9", circuitManifest)
-    case 7:
-      return getPackagedCircuit(evm ? "outer_evm_count_10" : "outer_count_10", circuitManifest)
-    case 8:
-      return getPackagedCircuit(evm ? "outer_evm_count_11" : "outer_count_11", circuitManifest)
-    case 9:
-      return getPackagedCircuit(evm ? "outer_evm_count_12" : "outer_count_12", circuitManifest)
-    case 10:
-      return getPackagedCircuit(evm ? "outer_evm_count_13" : "outer_count_13", circuitManifest)
-    default:
-      throw new CircuitError(
-        CircuitErrorSubType.UnsupportedNumberOfSubproofs,
-        `Unsupported number of subproofs: ${numberOfDisclosureProofs + 3}`,
-        {
-          circuit_name: "outer_circuit",
-          error_details: `Expected 4-13 subproofs, got ${numberOfDisclosureProofs + 3}`,
-        },
-      )
+  let outerCircuitName: string
+  try {
+    outerCircuitName =
+      singleBaseProof === "attested_id"
+        ? getAttestedOuterCircuitName(numberOfDisclosureProofs, { evm })
+        : singleBaseProof === "aadhaar_id"
+          ? getAadhaarOuterCircuitName(numberOfDisclosureProofs, { evm })
+          : getOuterCircuitName(numberOfDisclosureProofs, { evm })
+  } catch (error) {
+    throw new CircuitError(
+      CircuitErrorSubType.UnsupportedNumberOfSubproofs,
+      `Unsupported number of subproofs: ${numberOfDisclosureProofs + 3}`,
+      {
+        circuit_name: "outer_circuit",
+        error_details: error instanceof Error ? error.message : String(error),
+      },
+    )
+  }
+
+  return getPackagedCircuit(outerCircuitName, circuitManifest, registryClient)
+}
+
+/**
+ * What the attested ID (Tier 2 base) proof commits to, for the verifier to recompute its param
+ * commitment: the same attestation parameters as an iOS facematch proof, always in strict mode.
+ */
+export function getAttestedIdCommittedInputs(inputs: {
+  environment: number
+}): FacematchCommittedInputs {
+  return {
+    // Poseidon2 Hash of the packed Apple Root Key + Apple Key Identifier (1)
+    rootKeyLeaf: "0x2532418a107c5306fa8308c22255792cf77e4a290cbce8a840a642a3e591340b",
+    environment: inputs.environment === 1 ? "production" : "development",
+    // Hash of "YL5MS3Z639.app.zkpassport.zkpassport" (i.e. <team_id>.<bundle_id>)
+    appIdHash: "0x1fa73686cf510f8f85757b0602de0dd72a13e68ae2092462be8b72662e7f179b",
+    integrityPubkeyHash: "0x0",
+    mode: "strict",
+  }
+}
+
+// Poseidon2 hash of Google's Play Integrity public key
+const GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH_HEX =
+  "0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f"
+
+/** What an Android attested_id proof commits to: Google's root, the Android app, Play Integrity */
+export function getAttestedIdAndroidCommittedInputs(inputs: {
+  root_key: number[]
+  environment: number
+  revocation_root: string
+}): FacematchCommittedInputs {
+  return {
+    // Poseidon2 Hash of the packed Google RSA or ECDSA Root Key + Google Key Identifier (2)
+    rootKeyLeaf:
+      inputs.root_key.length === 512
+        ? "0x16700a2d9168a194fc85f237af5829b5a2be05b8ae8ac4879ada34cf54a9c211"
+        : "0x0e1889bec6c1d686abcf08360ff404f803ab345881ea8cba6aad33b7f7f7ffe0",
+    environment: inputs.environment === 1 ? "production" : "development",
+    // Hash of "app.zkpassport.zkpassport"
+    appIdHash: "0x24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d",
+    integrityPubkeyHash: GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH_HEX,
+    mode: "strict",
+    revocationRoot: inputs.revocation_root,
   }
 }
 
@@ -320,8 +399,9 @@ export async function getCommittedInputs(
   inputs: any,
   circuitName: DisclosureCircuitName,
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
 ): Promise<CommittedInputs | FacematchCommittedInputs> {
-  const circuit = await getPackagedCircuit(circuitName, circuitManifest)
+  const circuit = await getPackagedCircuit(circuitName, circuitManifest, registryClient)
   if (!circuit) {
     throw new CircuitError(
       CircuitErrorSubType.CircuitNotFound,
@@ -423,8 +503,9 @@ export async function getCommittedInputs(
         environment: inputs.environment === 1 ? "production" : "development",
         // Hash of "app.zkpassport.zkpassport"
         appIdHash: "0x24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d",
-        integrityPubkeyHash: "0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f",
+        integrityPubkeyHash: GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH_HEX,
         mode: inputs.facematch_mode === 1 ? "regular" : "strict",
+        revocationRoot: inputs.revocation_root,
       } as FacematchCommittedInputs
     } else {
       return {
@@ -477,7 +558,8 @@ export function getCSCSignatureHashAlgorithm(sod: SOD): HashAlgorithm {
 export async function getDSCCircuit(
   passport: PassportViewModel,
   circuitManifest: CircuitManifest,
-  chainId: number = 1,
+  packagedCerts: PackagedCertificatesFile,
+  registryClient: RegistryClient,
 ): Promise<PackagedCircuit> {
   if (!isIDSupported(passport)) {
     throw createUnsupportedPassportError(
@@ -487,13 +569,7 @@ export async function getDSCCircuit(
     )
   }
   let circuitName = ""
-  const registryClient = new RegistryClient({
-    chainId,
-  })
-  const { certificates } = await registryClient.getCertificates(undefined, {
-    validate: false,
-  })
-  const csc = await getCscaForPassportAsync(passport.sod.certificate, certificates)
+  const csc = await getCscaForPassportAsync(passport.sod.certificate, packagedCerts.certificates)
   if (!csc) {
     throw new MissingCscaError(MissingCscaErrorEnum.NOT_FOUND, {
       dsc_certificate: passport.sod.certificate,
@@ -518,7 +594,7 @@ export async function getDSCCircuit(
         "Undefined ecdsa curve",
       )
     }
-    return getPackagedCircuit(circuitName, circuitManifest)
+    return getPackagedCircuit(circuitName, circuitManifest, registryClient)
   } else if (csc.signature_algorithm.toLowerCase().includes("rsa")) {
     const modulusBits = getBitSize(BigInt((csc.public_key as RSAPublicKey).modulus))
     const scheme = csc.signature_algorithm === "RSA-PSS" ? "pss" : "pkcs"
@@ -530,7 +606,7 @@ export async function getDSCCircuit(
         "Undefined rsa modulus bits",
       )
     }
-    return getPackagedCircuit(circuitName, circuitManifest)
+    return getPackagedCircuit(circuitName, circuitManifest, registryClient)
   }
   throw createUnsupportedPassportError(
     UnsupportedPassportEnum.FAILED_ROOT_CERTIFICATE_CHECK,
@@ -560,6 +636,7 @@ export function getSodSignatureAlgorithmHashAlgorithm(passport: PassportViewMode
 export async function getIDDataCircuit(
   passport: PassportViewModel,
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
 ): Promise<PackagedCircuit> {
   if (!isIDSupported(passport)) {
     throw createUnsupportedPassportError(
@@ -658,7 +735,7 @@ export async function getIDDataCircuit(
     throw createUnsupportedPassportError(UnsupportedPassportEnum.FAILED_ID_SIG_DETAILS, circuitName)
   }
 
-  return getPackagedCircuit(circuitName, circuitManifest)
+  return getPackagedCircuit(circuitName, circuitManifest, registryClient)
 }
 
 /**
@@ -753,6 +830,7 @@ async function verifySignatureWithAlgorithm(
 export async function getIntegrityCheckCircuit(
   passport: PassportViewModel,
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
 ): Promise<PackagedCircuit> {
   let circuitName = ""
   const saHashAlgorithm = passport.sod.signerInfo.digestAlgorithm.toLowerCase().replace("-", "")
@@ -766,7 +844,7 @@ export async function getIntegrityCheckCircuit(
       circuitName,
     )
   }
-  const packagedCircuit = await getPackagedCircuit(circuitName, circuitManifest)
+  const packagedCircuit = await getPackagedCircuit(circuitName, circuitManifest, registryClient)
   if (packagedCircuit) {
     return {
       ...packagedCircuit,
@@ -785,96 +863,107 @@ export async function getIntegrityCheckCircuit(
 
 export async function getDiscloseCircuit(
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   evm = false,
 ): Promise<PackagedCircuit> {
   return evm
-    ? getPackagedCircuit("disclose_bytes_evm", circuitManifest)
-    : getPackagedCircuit("disclose_bytes", circuitManifest)
+    ? getPackagedCircuit("disclose_bytes_evm", circuitManifest, registryClient)
+    : getPackagedCircuit("disclose_bytes", circuitManifest, registryClient)
 }
 
 export async function getNationalityExclusionCheckCircuit(
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   evm = false,
 ): Promise<PackagedCircuit> {
   return evm
-    ? getPackagedCircuit("exclusion_check_nationality_evm", circuitManifest)
-    : getPackagedCircuit("exclusion_check_nationality", circuitManifest)
+    ? getPackagedCircuit("exclusion_check_nationality_evm", circuitManifest, registryClient)
+    : getPackagedCircuit("exclusion_check_nationality", circuitManifest, registryClient)
 }
 
 export async function getNationalityInclusionCheckCircuit(
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   evm = false,
 ): Promise<PackagedCircuit> {
   return evm
-    ? getPackagedCircuit("inclusion_check_nationality_evm", circuitManifest)
-    : getPackagedCircuit("inclusion_check_nationality", circuitManifest)
+    ? getPackagedCircuit("inclusion_check_nationality_evm", circuitManifest, registryClient)
+    : getPackagedCircuit("inclusion_check_nationality", circuitManifest, registryClient)
 }
 
 export async function getIssuingCountryExclusionCheckCircuit(
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   evm = false,
 ): Promise<PackagedCircuit> {
   return evm
-    ? getPackagedCircuit("exclusion_check_issuing_country_evm", circuitManifest)
-    : getPackagedCircuit("exclusion_check_issuing_country", circuitManifest)
+    ? getPackagedCircuit("exclusion_check_issuing_country_evm", circuitManifest, registryClient)
+    : getPackagedCircuit("exclusion_check_issuing_country", circuitManifest, registryClient)
 }
 
 export async function getIssuingCountryInclusionCheckCircuit(
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   evm = false,
 ): Promise<PackagedCircuit> {
   return evm
-    ? getPackagedCircuit("inclusion_check_issuing_country_evm", circuitManifest)
-    : getPackagedCircuit("inclusion_check_issuing_country", circuitManifest)
+    ? getPackagedCircuit("inclusion_check_issuing_country_evm", circuitManifest, registryClient)
+    : getPackagedCircuit("inclusion_check_issuing_country", circuitManifest, registryClient)
 }
 
 export async function getAgeCircuit(
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   evm = false,
 ): Promise<PackagedCircuit> {
   return evm
-    ? getPackagedCircuit("compare_age_evm", circuitManifest)
-    : getPackagedCircuit("compare_age", circuitManifest)
+    ? getPackagedCircuit("compare_age_evm", circuitManifest, registryClient)
+    : getPackagedCircuit("compare_age", circuitManifest, registryClient)
 }
 
 export async function getExpiryDateCircuit(
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   evm = false,
 ): Promise<PackagedCircuit> {
   return evm
-    ? getPackagedCircuit("compare_expiry_evm", circuitManifest)
-    : getPackagedCircuit("compare_expiry", circuitManifest)
+    ? getPackagedCircuit("compare_expiry_evm", circuitManifest, registryClient)
+    : getPackagedCircuit("compare_expiry", circuitManifest, registryClient)
 }
 
 export async function getBirthDateCircuit(
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   evm = false,
 ): Promise<PackagedCircuit> {
   return evm
-    ? getPackagedCircuit("compare_birthdate_evm", circuitManifest)
-    : getPackagedCircuit("compare_birthdate", circuitManifest)
+    ? getPackagedCircuit("compare_birthdate_evm", circuitManifest, registryClient)
+    : getPackagedCircuit("compare_birthdate", circuitManifest, registryClient)
 }
 
 export async function getBindCircuit(
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   evm = false,
 ): Promise<PackagedCircuit> {
   return evm
-    ? getPackagedCircuit("bind_evm", circuitManifest)
-    : getPackagedCircuit("bind", circuitManifest)
+    ? getPackagedCircuit("bind_evm", circuitManifest, registryClient)
+    : getPackagedCircuit("bind", circuitManifest, registryClient)
 }
 
 export async function getSanctionsCircuit(
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   evm = false,
 ): Promise<PackagedCircuit> {
   return evm
-    ? getPackagedCircuit("exclusion_check_sanctions_evm", circuitManifest)
-    : getPackagedCircuit("exclusion_check_sanctions", circuitManifest)
+    ? getPackagedCircuit("exclusion_check_sanctions_evm", circuitManifest, registryClient)
+    : getPackagedCircuit("exclusion_check_sanctions", circuitManifest, registryClient)
 }
 
 export async function getFaceMatchCircuit(
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   attestationContainer: AttestationContainer,
   evm = false,
 ): Promise<PackagedCircuit> {
@@ -902,11 +991,11 @@ export async function getFaceMatchCircuit(
     // We want to know how many intermediate certificates we have so that we can modify the circuit name.
     // The new circuit name will be facematch_ik_count_evm if evm is true and facematch_ik_count otherwise.
     const circuitName = `facematch_android_rk_${rootCertificate.type}_ik_count_${ik_count}_${intermediate_certificates_str}${evm ? "_evm" : ""}`
-    return getPackagedCircuit(circuitName, circuitManifest)
+    return getPackagedCircuit(circuitName, circuitManifest, registryClient)
   } else {
     return evm
-      ? getPackagedCircuit("facematch_ios_evm", circuitManifest)
-      : getPackagedCircuit("facematch_ios", circuitManifest)
+      ? getPackagedCircuit("facematch_ios_evm", circuitManifest, registryClient)
+      : getPackagedCircuit("facematch_ios", circuitManifest, registryClient)
   }
 }
 
@@ -915,6 +1004,7 @@ export async function getDisclosureCircuits(
   query: Query,
   salt: bigint,
   circuitManifest: CircuitManifest,
+  registryClient: RegistryClient,
   domainName?: string,
   scope?: string,
   evm = false,
@@ -946,6 +1036,7 @@ export async function getDisclosureCircuits(
 
   // Determine nullifier secret and OPRF proof based on nullifier type
   const isSalted = nullifierType === NullifierType.SALTED
+  const hideNullifier = nullifierType === NullifierType.NONE
   let nullifierSecret = BigInt(0)
 
   let oprfProof = OPRF_ZERO_PROOF
@@ -973,7 +1064,7 @@ export async function getDisclosureCircuits(
           ) {
             circuits.push({
               label: evm ? "disclose_bytes_evm" : "disclose_bytes",
-              circuit: await getDiscloseCircuit(circuitManifest, evm),
+              circuit: await getDiscloseCircuit(circuitManifest, registryClient, evm),
               inputs: await getDiscloseCircuitInputs(
                 passport,
                 query,
@@ -983,6 +1074,7 @@ export async function getDisclosureCircuits(
                 serviceSubScope,
                 timestamp,
                 oprfProof,
+                hideNullifier,
               ),
             })
           } else if (
@@ -991,7 +1083,7 @@ export async function getDisclosureCircuits(
           ) {
             circuits.push({
               label: evm ? "compare_age_evm" : "compare_age",
-              circuit: await getAgeCircuit(circuitManifest, evm),
+              circuit: await getAgeCircuit(circuitManifest, registryClient, evm),
               inputs: await getAgeCircuitInputs(
                 passport,
                 query,
@@ -1001,6 +1093,7 @@ export async function getDisclosureCircuits(
                 serviceSubScope,
                 timestamp,
                 oprfProof,
+                hideNullifier,
               ),
             })
           } else if (
@@ -1010,7 +1103,7 @@ export async function getDisclosureCircuits(
           ) {
             circuits.push({
               label: evm ? "compare_expiry_evm" : "compare_expiry",
-              circuit: await getExpiryDateCircuit(circuitManifest, evm),
+              circuit: await getExpiryDateCircuit(circuitManifest, registryClient, evm),
               inputs: await getExpiryDateCircuitInputs(
                 passport,
                 query,
@@ -1020,6 +1113,7 @@ export async function getDisclosureCircuits(
                 serviceSubScope,
                 timestamp,
                 oprfProof,
+                hideNullifier,
               ),
             })
           } else if (
@@ -1031,7 +1125,7 @@ export async function getDisclosureCircuits(
           ) {
             circuits.push({
               label: evm ? "compare_birthdate_evm" : "compare_birthdate",
-              circuit: await getBirthDateCircuit(circuitManifest, evm),
+              circuit: await getBirthDateCircuit(circuitManifest, registryClient, evm),
               inputs: await getBirthdateCircuitInputs(
                 passport,
                 query,
@@ -1041,6 +1135,7 @@ export async function getDisclosureCircuits(
                 serviceSubScope,
                 timestamp,
                 oprfProof,
+                hideNullifier,
               ),
             })
           }
@@ -1056,7 +1151,7 @@ export async function getDisclosureCircuits(
           ) {
             circuits.push({
               label: evm ? "compare_age_evm" : "compare_age",
-              circuit: await getAgeCircuit(circuitManifest, evm),
+              circuit: await getAgeCircuit(circuitManifest, registryClient, evm),
               inputs: await getAgeCircuitInputs(
                 passport,
                 query,
@@ -1066,6 +1161,7 @@ export async function getDisclosureCircuits(
                 serviceSubScope,
                 timestamp,
                 oprfProof,
+                hideNullifier,
               ),
             })
           } else if (
@@ -1074,7 +1170,7 @@ export async function getDisclosureCircuits(
           ) {
             circuits.push({
               label: evm ? "compare_expiry_evm" : "compare_expiry",
-              circuit: await getExpiryDateCircuit(circuitManifest, evm),
+              circuit: await getExpiryDateCircuit(circuitManifest, registryClient, evm),
               inputs: await getExpiryDateCircuitInputs(
                 passport,
                 query,
@@ -1084,6 +1180,7 @@ export async function getDisclosureCircuits(
                 serviceSubScope,
                 timestamp,
                 oprfProof,
+                hideNullifier,
               ),
             })
           } else if (
@@ -1094,7 +1191,7 @@ export async function getDisclosureCircuits(
           ) {
             circuits.push({
               label: evm ? "compare_birthdate_evm" : "compare_birthdate",
-              circuit: await getBirthDateCircuit(circuitManifest, evm),
+              circuit: await getBirthDateCircuit(circuitManifest, registryClient, evm),
               inputs: await getBirthdateCircuitInputs(
                 passport,
                 query,
@@ -1104,6 +1201,7 @@ export async function getDisclosureCircuits(
                 serviceSubScope,
                 timestamp,
                 oprfProof,
+                hideNullifier,
               ),
             })
           }
@@ -1126,10 +1224,15 @@ export async function getDisclosureCircuits(
               serviceSubScope,
               timestamp,
               oprfProof,
+              hideNullifier,
             )
             circuits.push({
               label: evm ? "inclusion_check_nationality_evm" : "inclusion_check_nationality",
-              circuit: await getNationalityInclusionCheckCircuit(circuitManifest, evm),
+              circuit: await getNationalityInclusionCheckCircuit(
+                circuitManifest,
+                registryClient,
+                evm,
+              ),
               inputs: inputs,
             })
           } else if (
@@ -1144,7 +1247,11 @@ export async function getDisclosureCircuits(
               label: evm
                 ? "inclusion_check_issuing_country_evm"
                 : "inclusion_check_issuing_country",
-              circuit: await getIssuingCountryInclusionCheckCircuit(circuitManifest, evm),
+              circuit: await getIssuingCountryInclusionCheckCircuit(
+                circuitManifest,
+                registryClient,
+                evm,
+              ),
               inputs: await getIssuingCountryInclusionCircuitInputs(
                 passport,
                 query,
@@ -1154,6 +1261,7 @@ export async function getDisclosureCircuits(
                 serviceSubScope,
                 timestamp,
                 oprfProof,
+                hideNullifier,
               ),
             })
           }
@@ -1169,7 +1277,11 @@ export async function getDisclosureCircuits(
           ) {
             circuits.push({
               label: evm ? "exclusion_check_nationality_evm" : "exclusion_check_nationality",
-              circuit: await getNationalityExclusionCheckCircuit(circuitManifest, evm),
+              circuit: await getNationalityExclusionCheckCircuit(
+                circuitManifest,
+                registryClient,
+                evm,
+              ),
               inputs: await getNationalityExclusionCircuitInputs(
                 passport,
                 query,
@@ -1179,6 +1291,7 @@ export async function getDisclosureCircuits(
                 serviceSubScope,
                 timestamp,
                 oprfProof,
+                hideNullifier,
               ),
             })
           } else if (
@@ -1193,7 +1306,11 @@ export async function getDisclosureCircuits(
               label: evm
                 ? "exclusion_check_issuing_country_evm"
                 : "exclusion_check_issuing_country",
-              circuit: await getIssuingCountryExclusionCheckCircuit(circuitManifest, evm),
+              circuit: await getIssuingCountryExclusionCheckCircuit(
+                circuitManifest,
+                registryClient,
+                evm,
+              ),
               inputs: await getIssuingCountryExclusionCircuitInputs(
                 passport,
                 query,
@@ -1203,6 +1320,7 @@ export async function getDisclosureCircuits(
                 serviceSubScope,
                 timestamp,
                 oprfProof,
+                hideNullifier,
               ),
             })
           }
@@ -1213,7 +1331,7 @@ export async function getDisclosureCircuits(
   if (query.bind) {
     circuits.push({
       label: evm ? "bind_evm" : "bind",
-      circuit: await getBindCircuit(circuitManifest, evm),
+      circuit: await getBindCircuit(circuitManifest, registryClient, evm),
       inputs: await getBindCircuitInputs(
         passport,
         query,
@@ -1223,6 +1341,8 @@ export async function getDisclosureCircuits(
         serviceSubScope,
         timestamp,
         oprfProof,
+        false,
+        hideNullifier,
       ),
     })
   }
@@ -1230,7 +1350,7 @@ export async function getDisclosureCircuits(
     try {
       circuits.push({
         label: evm ? "exclusion_check_sanctions_evm" : "exclusion_check_sanctions",
-        circuit: await getSanctionsCircuit(circuitManifest, evm),
+        circuit: await getSanctionsCircuit(circuitManifest, registryClient, evm),
         inputs: await getSanctionsExclusionCheckCircuitInputs(
           passport,
           query.sanctions.strict ?? false,
@@ -1240,10 +1360,12 @@ export async function getDisclosureCircuits(
           serviceSubScope,
           timestamp,
           oprfProof,
+          await getSanctionsBuilder(registryClient),
+          hideNullifier,
         ),
       })
-    } catch (error: any) {
-      if (error && error.message && error.message.includes("Target exists; use membership proof")) {
+    } catch (error) {
+      if (error instanceof TargetExistsError) {
         // Throw a special error when the person is on the sanctions list
         // so the error can be forwarded more clearly to the user and the SDK
         throw new SanctionsFailedError()
@@ -1252,7 +1374,11 @@ export async function getDisclosureCircuits(
       }
     }
   }
-  if (query.facematch) {
+  // Anyone with a copy of an Aadhaar QR code could prove with it, so its proofs always carry a face match
+  if (!query.facematch && isAadhaarPassport(passport)) {
+    facematchAttestation = (await getStoredStrictAttestation(passport)) ?? undefined
+  }
+  if (query.facematch || isAadhaarPassport(passport)) {
     if (!facematchAttestation) {
       throw new CircuitError(
         CircuitErrorSubType.MissingAttestation,
@@ -1272,7 +1398,12 @@ export async function getDisclosureCircuits(
       timestamp,
     )
     // console.log(`✓ Got attestation inputs: ${JSON.stringify(attestationInputs)}`)
-    const circuit = await getFaceMatchCircuit(circuitManifest, facematchAttestation, evm)
+    const circuit = await getFaceMatchCircuit(
+      circuitManifest,
+      registryClient,
+      facematchAttestation,
+      evm,
+    )
     if (Platform.OS === "ios") {
       // TODO: fix a cache issue with the circuit name
       // remove it when the circuit bytecode is changed and the assets are updated
@@ -1293,7 +1424,7 @@ export async function getDisclosureCircuits(
     // at least one circuit to be generated with a non-zero nullifier.
     circuits.push({
       label: evm ? "disclose_bytes_evm" : "disclose_bytes",
-      circuit: await getDiscloseCircuit(circuitManifest, evm),
+      circuit: await getDiscloseCircuit(circuitManifest, registryClient, evm),
       inputs: await getDiscloseCircuitInputs(
         passport as any,
         query,
@@ -1303,6 +1434,7 @@ export async function getDisclosureCircuits(
         serviceSubScope,
         timestamp,
         oprfProof,
+        hideNullifier,
       ),
     })
   }

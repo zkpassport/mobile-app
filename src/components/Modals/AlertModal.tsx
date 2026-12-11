@@ -5,9 +5,11 @@ import {
   StyleSheet,
   Image,
   ImageSourcePropType,
+  Platform,
   TouchableOpacity,
   Animated,
 } from "react-native"
+import { t } from "i18next"
 import { PrimaryButton } from "@/components/ui/Buttons"
 import { useModalSwipeDown } from "@/hooks/useModalSwipeDown"
 import { ModalHandle } from "../ui/ModalHandle"
@@ -22,8 +24,12 @@ interface AlertModalProps {
   title: string
   description: string | React.ReactNode
   disclaimer?: string
+  errorId?: string
   buttonText?: string
   buttonText2?: string
+  /** A third choice, between the two buttons */
+  middleButtonText?: string
+  onMiddle?: () => void
   linkText?: string
   onLinkPress?: () => void
   description2?: boolean
@@ -39,8 +45,11 @@ export const AlertModal: React.FC<AlertModalProps> = ({
   title,
   description,
   disclaimer,
+  errorId,
   buttonText,
   buttonText2,
+  middleButtonText,
+  onMiddle,
   linkText,
   onLinkPress,
   description2,
@@ -86,11 +95,23 @@ export const AlertModal: React.FC<AlertModalProps> = ({
                 {disclaimer}
               </Text>
             )}
+
+            {errorId && (
+              <Text style={styles.errorId} selectable>
+                {t("modals.errorReport.errorId")}: {errorId}
+              </Text>
+            )}
           </View>
 
           {buttonText && (
             <View style={styles.buttonWrapper}>
               <PrimaryButton text={buttonText} onPress={onAccept} primary icon={buttonIcon} />
+            </View>
+          )}
+
+          {middleButtonText && onMiddle && (
+            <View style={styles.buttonWrapper2}>
+              <PrimaryButton text={middleButtonText} onPress={onMiddle} primary={false} />
             </View>
           )}
 
@@ -155,6 +176,16 @@ const styles = StyleSheet.create({
     // fontFamily: "Inter",
     fontWeight: "400",
     opacity: 0.9,
+  },
+  errorId: {
+    fontSize: 12,
+    color: "#E7E7E7",
+    textAlign: "center",
+    lineHeight: 20,
+    marginTop: 12,
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+    letterSpacing: 0.5,
+    opacity: 0.7,
   },
   buttonWrapper: {
     paddingVertical: 12,

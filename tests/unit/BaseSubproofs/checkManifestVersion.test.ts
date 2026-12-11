@@ -1,16 +1,12 @@
 import { CircuitManifest } from "@zkpassport/utils"
+import type { RegistryClient } from "@zkpassport/registry"
 import { checkManifestVersion } from "@/lib/circuit-matcher"
 import AsyncStorage from "@react-native-async-storage/async-storage"
 import { CIRCUIT_VERSION } from "@/lib/constants"
 import { increaseVersionMajor, increaseVersionMinor } from "@/lib"
 
-// Mock the RegistryClient
 const mockGetCircuitManifest = jest.fn()
-jest.mock("@zkpassport/registry", () => ({
-  RegistryClient: jest.fn().mockImplementation(() => ({
-    getCircuitManifest: mockGetCircuitManifest,
-  })),
-}))
+const registryClient = { getCircuitManifest: mockGetCircuitManifest } as unknown as RegistryClient
 
 describe("checkManifestVersion", () => {
   const mockAsyncStorage = AsyncStorage as jest.Mocked<typeof AsyncStorage>
@@ -58,7 +54,7 @@ describe("checkManifestVersion", () => {
       mockGetCircuitManifest.mockResolvedValue(manifest)
       mockAsyncStorage.getItem.mockResolvedValue(CIRCUIT_VERSION)
 
-      const result = await checkManifestVersion()
+      const result = await checkManifestVersion(registryClient)
 
       expect(result).toEqual({
         circuitManifest: manifest,
@@ -74,7 +70,7 @@ describe("checkManifestVersion", () => {
       const manifest = createMockManifest(CIRCUIT_VERSION)
       mockAsyncStorage.getItem.mockResolvedValue(CIRCUIT_VERSION)
 
-      const result = await checkManifestVersion(manifest)
+      const result = await checkManifestVersion(registryClient, manifest)
 
       expect(result).toEqual({
         circuitManifest: manifest,
@@ -90,7 +86,7 @@ describe("checkManifestVersion", () => {
       mockGetCircuitManifest.mockResolvedValue(manifest)
       mockAsyncStorage.getItem.mockResolvedValue(null)
 
-      await checkManifestVersion()
+      await checkManifestVersion(registryClient)
 
       expect(mockAsyncStorage.setItem).toHaveBeenCalledWith("circuit_version", CIRCUIT_VERSION)
     })
@@ -100,7 +96,7 @@ describe("checkManifestVersion", () => {
       mockGetCircuitManifest.mockResolvedValue(manifest)
       mockAsyncStorage.getItem.mockResolvedValue(null)
 
-      const result = await checkManifestVersion()
+      const result = await checkManifestVersion(registryClient)
 
       expect(result.circuitVersion).toBe(CIRCUIT_VERSION)
       expect(console.log).toHaveBeenCalledWith("Using static version of circuits")
@@ -112,7 +108,7 @@ describe("checkManifestVersion", () => {
       mockGetCircuitManifest.mockResolvedValue(manifest)
       mockAsyncStorage.getItem.mockResolvedValue(CIRCUIT_VERSION)
 
-      const result = await checkManifestVersion()
+      const result = await checkManifestVersion(registryClient)
 
       // When cached version exists and manifest version is different but compatible,
       // it will update to the new compatible version
@@ -134,7 +130,7 @@ describe("checkManifestVersion", () => {
       mockGetCircuitManifest.mockResolvedValueOnce(oldManifest).mockResolvedValueOnce(newManifest)
       mockAsyncStorage.getItem.mockResolvedValue("0.7.0")
 
-      const result = await checkManifestVersion()
+      const result = await checkManifestVersion(registryClient)
 
       expect(console.log).toHaveBeenCalledWith("Circuit version mismatch, getting new manifest")
       expect(mockGetCircuitManifest).toHaveBeenCalledTimes(2)
@@ -153,7 +149,7 @@ describe("checkManifestVersion", () => {
       mockGetCircuitManifest.mockResolvedValue(oldManifest)
       mockAsyncStorage.getItem.mockResolvedValue(null) // No cached version
 
-      const result = await checkManifestVersion()
+      const result = await checkManifestVersion(registryClient)
 
       // When no cached version exists, it will use CIRCUIT_VERSION
       // Since manifest version matches circuit version, no second fetch occurs

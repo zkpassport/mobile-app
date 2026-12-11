@@ -316,8 +316,8 @@ public class PACEHandler {
 
         Log.debug( "Deriving ksEnc and ksMac keys from shared secret")
         let gen = SecureMessagingSessionKeyGenerator()
-        let encKey = try! gen.deriveKey(keySeed: sharedSecret, cipherAlgName: cipherAlg, keyLength: keyLength, mode: .ENC_MODE)
-        let macKey = try! gen.deriveKey(keySeed: sharedSecret, cipherAlgName: cipherAlg, keyLength: keyLength, mode: .MAC_MODE)
+        let encKey = try gen.deriveKey(keySeed: sharedSecret, cipherAlgName: cipherAlg, keyLength: keyLength, mode: .ENC_MODE)
+        let macKey = try gen.deriveKey(keySeed: sharedSecret, cipherAlgName: cipherAlg, keyLength: keyLength, mode: .MAC_MODE)
         Log.verbose( "encKey - \(binToHexRep(encKey, asArray:true))")
         Log.verbose( "macKey - \(binToHexRep(macKey, asArray:true))")
 
@@ -332,7 +332,9 @@ public class PACEHandler {
         let step4Data = wrapDO(b:0x85, arr:pcdAuthToken)
         let response = try await tagReader.sendGeneralAuthenticate(data:step4Data, isLast:true)
             
-        let tvlResp = TKBERTLVRecord.sequenceOfRecords(from: Data(response.data))!
+        guard let tvlResp = TKBERTLVRecord.sequenceOfRecords(from: Data(response.data)), !tvlResp.isEmpty else {
+            throw PassportReaderError.PACEError( "Step4 KeyAgreement", "Unable to parse authentication token response from passport" )
+        }
         if tvlResp[0].tag != 0x86 {
             Log.warning("Was expecting tag 0x86, found: \(binToHex(UInt8(tvlResp[0].tag)))")
         }

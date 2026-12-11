@@ -1,4 +1,4 @@
-import { Platform } from "react-native"
+import AsyncStorage from "@react-native-async-storage/async-storage"
 import { DiskStorageService, type StorageService } from "../StorageService"
 import {
   AlgorithmIdentifier,
@@ -57,6 +57,25 @@ type Tuple<T, N extends number, R extends unknown[] = []> = R["length"] extends 
 // 512-D faceprint
 export type Faceprint = Tuple<number, 512>
 
+// How long a stored key attestation can be reused before the app forces a new
+// face scan
+export const FACEMATCH_ATTESTATION_TTL_MS = 30 * 24 * 60 * 60 * 1000
+
+/**
+ * How long a camera-read ID's strict attestation can prove it. The outer circuits take one up to
+ * 30 days old, dated by the Android integrity token or the iOS certificate's notBefore day (up to
+ * a day before the scan); two days short of that leaves room for both and for a slow proof.
+ */
+export const ATTESTED_ID_ATTESTATION_MAX_AGE_MS = 28 * 24 * 60 * 60 * 1000
+
+/**
+ * When a stored attestation is renewed, by its storing time: a day before the max age, as the
+ * proof it gives is dated up to a day earlier (the certificate's notBefore day). Renewing it only
+ * at the max age left up to a day in which every request proved again from it, each proof as old.
+ */
+export const ATTESTED_ID_ATTESTATION_RENEWAL_AGE_MS =
+  ATTESTED_ID_ATTESTATION_MAX_AGE_MS - 24 * 60 * 60 * 1000
+
 /**
  * Parameters for creating a facematch attestation client data
  */
@@ -67,6 +86,8 @@ export interface CreateAttestationClientDataParams {
   cosineAvgSimilarity: CosineScore
   cosineThreshold?: CosineScore
   mode: FaceMatchMode
+  /** faceMatch unless given */
+  attestationType?: AttestationType
 }
 
 export class AttestationContainer {
@@ -142,41 +163,18 @@ export class FaceMatchService {
     }
   }
 
-  async getExistingOrGenerateNewKeyId(uniqueId: string): Promise<string> {
-    const keyId = await this.getExistingKeyId(uniqueId)
-    if (!keyId) {
-      console.log(`Generating new keyId for ${uniqueId}`)
-      return await this.generateKey(uniqueId)
-    }
-    console.log(`Using existing keyId for ${uniqueId}`)
-    return keyId
+  private attestationStorageKey(instanceId: string, mode: FaceMatchMode): string {
+    return `appattest.attestations.${instanceId}.${mode}`
   }
 
-  async getExistingKeyId(instanceId: string): Promise<string | null> {
+  async removeStoredAttestations(instanceId: string): Promise<void> {
     try {
-      const keyId = await this.storage.getItem(`appattest.key-ids.${instanceId}`)
-      if (keyId) {
-        // TODO: Check if keyId is close to expiring and return null if it is
-        // This could be done by checking the validity notAfter of the credential certificate for the keyId
-        // Credential certificates last for 1 year. Need to generate fresh keyId after that
-      }
-      return keyId
-    } catch (error) {
-      throw new FaceMatchError(`Failed checking for existing keyId`, "FACEMATCH_ERROR", {
-        error,
-      })
-    }
-  }
-
-  async removeKeyId(instanceId: string): Promise<void> {
-    try {
-      const keyId = await this.getExistingKeyId(instanceId)
-      if (keyId) {
-        await this.storage.removeItem(`appattest.key-ids.${instanceId}`)
+      for (const mode of [FaceMatchMode.regular, FaceMatchMode.strict]) {
+        await this.storage.removeItem(this.attestationStorageKey(instanceId, mode))
       }
     } catch (error) {
       throw new FaceMatchError(
-        `Failed removing keyId for ${instanceId}: ${msgFromError(error)}`,
+        `Failed removing stored attestations for ${instanceId}: ${msgFromError(error)}`,
         "FACEMATCH_ERROR",
         {
           error,
@@ -185,38 +183,31 @@ export class FaceMatchService {
     }
   }
 
-  // Generate new key in Secure Enclave and store the keyId
-  async generateKey(instanceId: string): Promise<string> {
+  // Attest a face scan on a brand-new key: Apple allows attesting a key only once.
+  async attestWithNewKey(
+    instanceId: string,
+    params: CreateAttestationClientDataParams,
+  ): Promise<AttestationContainer> {
+    let keyId: string
     try {
-      const keyId = await this.appAttest.generateKey()
-      await this.storage.setItem(`appattest.key-ids.${instanceId}`, keyId)
-      return keyId
+      keyId = await this.appAttest.generateKey()
     } catch (error) {
       throw new FaceMatchError(`Failed to generate key`, "FACEMATCH_ERROR", {
         error,
       })
     }
+    const attestation = await this.generateKeyAttestationWithClientData(keyId, params)
+    await this.storeAttestation(instanceId, attestation, params.mode)
+    return attestation
   }
 
-  // Request a new key attestation with client data from Apple
-  async generateKeyAttestationWithClientData(
+  private async generateKeyAttestationWithClientData(
     keyId: string,
-    appVersion: string,
-    dg2HashNormalized: Uint8Array,
-    faceprint: Faceprint,
-    cosineAvgSimilarity: CosineScore,
-    cosineThreshold: CosineScore,
-    mode: FaceMatchMode,
+    params: CreateAttestationClientDataParams,
   ): Promise<AttestationContainer> {
+    const { dg2HashNormalized } = params
     try {
-      const clientData = await FaceMatchService.createAttestationClientData({
-        appVersion,
-        dg2HashNormalized,
-        faceprint,
-        cosineAvgSimilarity,
-        cosineThreshold,
-        mode,
-      })
+      const clientData = await FaceMatchService.createAttestationClientData(params)
       const clientDataDER = serializeAttestation(clientData)
       const clientDataHash = await packAndHashPoseidon2(clientDataDER)
       const clientDataHashB64 = Buffer.from(clientDataHash).toString("base64")
@@ -270,12 +261,6 @@ export class FaceMatchService {
         integrityToken,
       )
 
-      if (Platform.OS === "ios") {
-        // On iOS, we store the attestation container, but on Android, we don't
-        // because we generate a new attestation every time
-        await this.storeKeyAttestation(keyId, attestationContainer, mode)
-      }
-
       return attestationContainer
     } catch (error) {
       throw new FaceMatchError(
@@ -289,127 +274,49 @@ export class FaceMatchService {
     }
   }
 
-  async getExistingKeyAttestation(
-    keyId: string,
+  /**
+   * The stored attestation of a face scan, once older than `maxAgeMs` a new scan is wanted. A
+   * camera-read ID's strict attestation is its credential, so it is read with no age limit.
+   */
+  async getStoredAttestation(
+    instanceId: string,
     mode: FaceMatchMode,
+    maxAgeMs: number = FACEMATCH_ATTESTATION_TTL_MS,
   ): Promise<AttestationContainer | null> {
     try {
-      const data = await this.storage.getItem(
-        `appattest.key-attestations-by-key-id.${keyId}.${mode}`,
-      )
+      const data = await this.storage.getItem(this.attestationStorageKey(instanceId, mode))
       if (!data) return null
-      return AttestationContainer.fromJSON(JSON.parse(data))
+      const json = JSON.parse(data) as AttestationContainerJson & { stored_at?: number }
+      const isReusable = !!json.stored_at && Date.now() - json.stored_at <= maxAgeMs
+      if (!isReusable) {
+        console.log("Stored facematch attestation expired, a face scan will renew it")
+        return null
+      }
+      return AttestationContainer.fromJSON(json)
     } catch (error) {
       throw new FaceMatchError(
-        `Failed checking existing key attestation for keyId ${keyId}: ${msgFromError(error)}`,
+        `Failed checking existing key attestation for ${instanceId}: ${msgFromError(error)}`,
         "FACEMATCH_ERROR",
         {
-          key_id: keyId,
           error,
         },
       )
     }
   }
 
-  async assertClientData(
-    keyId: string,
-    appVersion: string,
-    dg2HashNormalized: Uint8Array,
-    faceprint: Faceprint,
-    cosineAvgSimilarity: CosineScore,
-    cosineThreshold: CosineScore,
-    mode: FaceMatchMode,
-  ): Promise<AttestationContainer> {
-    try {
-      const clientData = await FaceMatchService.createAttestationClientData({
-        appVersion,
-        dg2HashNormalized,
-        faceprint,
-        cosineAvgSimilarity,
-        cosineThreshold,
-        mode,
-      })
-      const clientDataDER = serializeAttestation(clientData)
-      const clientDataHash = await packAndHashPoseidon2(clientDataDER)
-      const clientDataHashB64 = Buffer.from(clientDataHash).toString("base64")
-
-      console.log("Client Data:", clientData)
-      console.log("Client Data Hash (Base64):", clientDataHashB64)
-      console.log("Requesting assertion with keyId:", keyId)
-      const assertion = await this.appAttest.generateAssertion(keyId, clientDataHashB64)
-
-      // Check if this is an Android or iOS attestation
-      const assertionDER = Uint8Array.from(Buffer.from(assertion, "base64"))
-      let appId: string | null = null
-      let environment: "development" | "production" = "development"
-
-      const keyAttestation = await this.getExistingKeyAttestation(keyId, mode)
-      if (!keyAttestation) {
-        throw new FaceMatchError(`No key attestation found for keyId ${keyId}`, "FACEMATCH_ERROR")
-      }
-
-      if (isAndroidAttestation(assertionDER)) {
-        // Android Play Integrity attestation
-        const androidResponse = parseAndroidIntegrityAttestation(assertion)
-        appId = androidResponse.appId
-        environment = androidResponse.environment as "development" | "production"
-        console.log(`Android Play Integrity attestation: ${JSON.stringify(androidResponse)}`)
-        console.log(`App ID from Play Integrity: ${appId}`)
-        console.log(`Environment from Play Integrity: ${environment}`)
-      } else {
-        // iOS App Attest attestation
-        // TODO: Implement logic for generating assertion on iOS
-        throw new FaceMatchError(`Generating assertion on iOS is not supported`, "FACEMATCH_ERROR")
-      }
-
-      if (!appId) {
-        throw new FaceMatchError(`Failed to extract appId from attestation`, "FACEMATCH_ERROR")
-      }
-      if (!environment) {
-        throw new FaceMatchError(
-          `Failed to extract environment from attestation`,
-          "FACEMATCH_ERROR",
-        )
-      }
-
-      const attestationContainer = new AttestationContainer(
-        keyAttestation.attestation,
-        clientDataDER,
-        dg2HashNormalized,
-        appId,
-        environment,
-        assertionDER,
-      )
-      return attestationContainer
-    } catch (error) {
-      throw new FaceMatchError(
-        `Failed getting key attestation for keyId ${keyId}: ${msgFromError(error)}`,
-        "FACEMATCH_ERROR",
-        {
-          key_id: keyId,
-          error,
-        },
-      )
-    }
-  }
-
-  async storeKeyAttestation(
-    keyId: string,
+  private async storeAttestation(
+    instanceId: string,
     attestation: AttestationContainer,
     mode: FaceMatchMode,
   ): Promise<void> {
     try {
-      const data = attestation.toJSON()
-      await this.storage.setItem(
-        `appattest.key-attestations-by-key-id.${keyId}.${mode}`,
-        JSON.stringify(data),
-      )
+      const data = { ...attestation.toJSON(), stored_at: Date.now() }
+      await this.storage.setItem(this.attestationStorageKey(instanceId, mode), JSON.stringify(data))
     } catch (error) {
       throw new FaceMatchError(
-        `Failed storing key attestation for keyId ${keyId}: ${msgFromError(error)}`,
+        `Failed storing key attestation for ${instanceId}: ${msgFromError(error)}`,
         "FACEMATCH_ERROR",
         {
-          key_id: keyId,
           error,
         },
       )
@@ -422,8 +329,15 @@ export class FaceMatchService {
   static async createAttestationClientData(
     params: CreateAttestationClientDataParams,
   ): Promise<ZKPassportAppAttest> {
-    const { appVersion, dg2HashNormalized, faceprint, cosineAvgSimilarity, cosineThreshold, mode } =
-      params
+    const {
+      appVersion,
+      dg2HashNormalized,
+      faceprint,
+      cosineAvgSimilarity,
+      cosineThreshold,
+      mode,
+      attestationType = AttestationType.faceMatch,
+    } = params
     // Hash faceprint of DG2 reference image
     const dg2FaceprintHash = await hashFaceprintPoseidon2(faceprint)
     // Create attestation data
@@ -447,9 +361,39 @@ export class FaceMatchService {
     return new ZKPassportAppAttest({
       version: 1,
       appVersion,
-      attestationType: AttestationType.faceMatch,
+      attestationType,
       attestationData,
     })
+  }
+}
+
+// Only storage is touched, so no attest module is needed here. A failure must
+// never stop an ID from being removed.
+export async function removeStoredFaceMatchAttestations(instanceIds: string[]): Promise<void> {
+  try {
+    const facematch = new FaceMatchService({ storage: new DiskStorageService() })
+    for (const instanceId of instanceIds) {
+      await facematch.removeStoredAttestations(instanceId)
+    }
+  } catch (error) {
+    console.warn(`Failed removing stored facematch attestations: ${msgFromError(error)}`)
+  }
+}
+
+// Older app versions stored attestations under App Attest key ids and often left them behind when
+// an ID was deleted or the cache cleared. Nothing reads them now, so remove them all.
+export async function removeLegacyFaceMatchRecords(): Promise<void> {
+  try {
+    const legacyStorageKeys = (await AsyncStorage.getAllKeys()).filter(
+      (storageKey) =>
+        storageKey.startsWith("appattest.key-ids.") ||
+        storageKey.startsWith("appattest.key-attestations-by-key-id."),
+    )
+    if (legacyStorageKeys.length > 0) await AsyncStorage.multiRemove(legacyStorageKeys)
+  } catch (error) {
+    console.warn(
+      `Failed removing facematch records from older app versions: ${msgFromError(error)}`,
+    )
   }
 }
 

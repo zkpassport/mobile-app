@@ -11,6 +11,8 @@ import { QRScannerProvider } from "@/context/QRScannerContext"
 import { TabBarProvider } from "@/context/TabBarContext"
 import ErrorBoundary from "@/components/ErrorBoundary"
 import { ModalPortalProvider } from "@/components/Modals/ModalPortalProvider"
+import { removeLegacyFaceMatchRecords } from "@/services/facematch/facematch"
+import RegulaScanService from "@/services/RegulaScanService"
 import "react-native-get-random-values"
 import "../i18n/i18n"
 
@@ -33,6 +35,11 @@ if (typeof global.TextEncoder === "undefined") {
 export default function RootLayout() {
   const router = useRouter()
 
+  // A camera scan left open by a reload keeps its screen and torch until told to close
+  useEffect(() => {
+    RegulaScanService.getInstance().closeLeftoverScanner()
+  }, [])
+
   useEffect(() => {
     const onBackPress = () => {
       if (router.canGoBack()) {
@@ -46,6 +53,10 @@ export default function RootLayout() {
 
     return () => subscription.remove()
   }, [router])
+
+  useEffect(() => {
+    removeLegacyFaceMatchRecords()
+  }, [])
 
   return (
     <View style={{ flex: 1, backgroundColor: "#07245C" }}>
@@ -82,11 +93,12 @@ export default function RootLayout() {
                               animation: "none",
                             }}
                           />
-                          <Stack.Screen name="unsupported-intent" />
                           <Stack.Screen
                             name="access-request"
                             options={{
                               animation: "slide_from_bottom",
+                              // On iOS 26 a swipe anywhere goes back, which takes over the approve slider
+                              fullScreenGestureEnabled: false,
                             }}
                           />
                           <Stack.Screen

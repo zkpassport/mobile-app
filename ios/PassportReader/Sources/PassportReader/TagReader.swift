@@ -14,6 +14,8 @@ public class TagReader {
     var tag : NFCISO7816Tag
     var secureMessaging : SecureMessaging?
     var maxDataLengthToRead : Int = 0xA0  // Should be able to use 256 to read arbitrary amounts of data at full speed BUT this isn't supported across all passports so for reliability just use the smaller amount.
+    /// The bytes of the file being read, as far as the read got, so a new connection can continue from there
+    private(set) var partialData : [UInt8] = []
 
     var progress : ((Int)->())?
 
@@ -32,12 +34,13 @@ public class TagReader {
     }
 
 
-    func readDataGroup( dataGroup: DataGroupId ) async throws -> [UInt8]  {
+    /// `resumeFrom`: the start of this file read on an earlier connection, to continue from
+    func readDataGroup( dataGroup: DataGroupId, resumeFrom: [UInt8] = [] ) async throws -> [UInt8]  {
         guard let tag = dataGroup.getFileIDTag() else {
             throw PassportReaderError.UnsupportedDataGroup
         }
         
-        return try await selectFileAndRead(tag: tag )
+        return try await selectFileAndRead(tag: tag, resumeFrom: resumeFrom )
     }
     
     func getChallenge() async throws -> ResponseAPDU{
@@ -199,23 +202,43 @@ public class TagReader {
     }
     
 
-    func selectFileAndRead( tag: [UInt8]) async throws -> [UInt8] {
+    func selectFileAndRead( tag: [UInt8], resumeFrom: [UInt8] = [] ) async throws -> [UInt8] {
+        partialData = []
         var resp = try await selectFile(tag: tag )
-            
-        // Read first 4 bytes of header to see how big the data structure is
-        guard let readHeaderCmd = NFCISO7816APDU(data:Data([0x00, 0xB0, 0x00, 0x00, 0x00, 0x00,0x04])) else {
-            throw PassportReaderError.UnexpectedError
-        }
-        resp = try await self.send( cmd: readHeaderCmd )
 
-        // Header looks like:  <tag><length of data><nextTag> e.g.60145F01 -
-        // the total length is the 2nd value plus the two header 2 bytes
-        // We've read 4 bytes so we now need to read the remaining bytes from offset 4
-        let (len, o) = try! asn1Length([UInt8](resp.data[1..<4]))
-        var remaining = Int(len)
-        var amountRead = o + 1
-        
-        var data = [UInt8](resp.data[..<amountRead])
+        var remaining : Int
+        var amountRead : Int
+        var data : [UInt8]
+        // The header gives the file's length: <tag><length of data>
+        if resumeFrom.count >= 4, let header = try? asn1Length([UInt8](resumeFrom[1..<4])),
+           resumeFrom.count <= header.0 + header.1 + 1 {
+            // Continue where an earlier connection stopped
+            data = resumeFrom
+            amountRead = resumeFrom.count
+            remaining = header.0 + header.1 + 1 - resumeFrom.count
+            Log.info( "TagReader - continuing from byte \(amountRead), \(remaining) bytes left" )
+        } else {
+            // Read first 4 bytes of header to see how big the data structure is
+            guard let readHeaderCmd = NFCISO7816APDU(data:Data([0x00, 0xB0, 0x00, 0x00, 0x00, 0x00,0x04])) else {
+                throw PassportReaderError.UnexpectedError
+            }
+            resp = try await self.send( cmd: readHeaderCmd )
+
+            // Header looks like:  <tag><length of data><nextTag> e.g.60145F01 -
+            // the total length is the 2nd value plus the two header 2 bytes
+            // We've read 4 bytes so we now need to read the remaining bytes from offset 4
+            guard resp.data.count >= 4 else {
+                throw PassportReaderError.InvalidResponse
+            }
+            let (len, o) = try asn1Length([UInt8](resp.data[1..<4]))
+            remaining = Int(len)
+            amountRead = o + 1
+            guard amountRead <= resp.data.count else {
+                throw PassportReaderError.InvalidResponse
+            }
+            data = [UInt8](resp.data[..<amountRead])
+        }
+        partialData = data
         
         Log.debug( "TagReader - Number of data bytes to read - \(remaining)" )
         
@@ -264,6 +287,7 @@ public class TagReader {
 
             Log.verbose( "TagReader - got resp - \(binToHexRep(resp.data, asArray: true)), sw1 : \(resp.sw1), sw2 : \(resp.sw2)" )
             data += resp.data
+            partialData = data
             
             remaining -= resp.data.count
             amountRead += resp.data.count

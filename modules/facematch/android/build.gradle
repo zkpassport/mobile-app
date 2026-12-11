@@ -47,17 +47,6 @@ android {
   sourceSets {
     main {
       jniLibs.srcDirs = ['src/main/jniLibs']
-      assets.srcDirs = ['src/main/assets']
-    }
-    
-    // Exclude large model files ONLY from release builds
-    // Debug builds keep them bundled for development
-    release {
-      assets {
-        srcDirs = ['src/main/assets']
-        exclude '**/models/arcface.ort'
-        exclude '**/models/scrfd_2.5g_bnkps.ort'
-      }
     }
   }
   
@@ -77,8 +66,4 @@ repositories {
 
 dependencies {
   implementation "com.facebook.react:react-native:+"
-  
-  // Play Asset Delivery
-  implementation 'com.google.android.play:asset-delivery:2.2.2'
-  implementation 'com.google.android.play:asset-delivery-ktx:2.2.2'
 }

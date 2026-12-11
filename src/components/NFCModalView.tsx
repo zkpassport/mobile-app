@@ -92,6 +92,8 @@ const currentEventToMessage = (event: PassportReaderEvent, t: (key: string) => s
       return t("nfcReading.tagReconnected")
     case "WRONG_TAG_RETAG":
       return t("nfcReading.wrongTagRetag")
+    case "SCAN_CONTINUING":
+      return t("nfcReading.continuing.message")
     default:
       return t("nfcReading.reading")
   }
@@ -120,6 +122,9 @@ const NFCModalView = ({
     }
     if (isTagReconnected) {
       return t("nfcReading.tagReconnectedTitle")
+    }
+    if (currentEvent === "SCAN_CONTINUING") {
+      return t("nfcReading.continuing.title")
     }
     return t("nfcReading.readyToScan")
   }

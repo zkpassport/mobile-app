@@ -47,15 +47,6 @@ class MrzTextOverlayView @JvmOverloads constructor(
         isFakeBoldText = false
     }
 
-    // Paint for dimmed (non-highlighted) text
-    private val dimmedTextPaint = Paint().apply {
-        // Use same color as normal text but with reduced opacity (30% of original)
-        color = Color.argb(66, Color.red(MRZScanConfig.overlayTextColor), Color.green(MRZScanConfig.overlayTextColor), Color.blue(MRZScanConfig.overlayTextColor))
-        typeface = getOcrBTypeface()
-        isAntiAlias = true
-        isFakeBoldText = false
-    }
-
     private val backgroundPaint = Paint().apply {
         color = Color.argb(0, 0, 0, 0)
         isAntiAlias = true
@@ -77,7 +68,6 @@ class MrzTextOverlayView @JvmOverloads constructor(
     private var isVisible: Boolean = false
     private var showPlaceholder: Boolean = true
     private var placeholderDocumentType: DocumentType = DocumentType.TD3 // Default to TD3
-    private var isConfirmationMode: Boolean = false  // Enhanced background for confirmation
 
     // Layout dimensions
     private var guideRect: Rect = Rect()
@@ -237,17 +227,6 @@ class MrzTextOverlayView @JvmOverloads constructor(
     }
 
     /**
-     * Set confirmation mode for enhanced background visibility
-     */
-    fun setConfirmationMode(enabled: Boolean) {
-        if (isConfirmationMode != enabled) {
-            isConfirmationMode = enabled
-            debug("Confirmation mode set to: $enabled")
-            invalidate()
-        }
-    }
-
-    /**
      * Detect document type based on line count and content
      */
     private fun detectDocumentType(lines: List<String>): DocumentType {
@@ -348,46 +327,21 @@ class MrzTextOverlayView @JvmOverloads constructor(
         val textStartX = textBoxStartX + 8f // Left-align text within the centered box
 
         // Draw background rectangle for better readability
-        val shouldDrawBackground = (isVisible && mrzLines.isNotEmpty()) || isConfirmationMode
-        if (shouldDrawBackground) {
-            // Use the entire guide rectangle as background during confirmation mode
-            val backgroundRect = if (isConfirmationMode) {
-                // Full guide rectangle for confirmation mode
-                Rect(guideRect.left, guideRect.top, guideRect.right, guideRect.bottom)
-            } else {
-                // Just around text for normal mode
-                Rect(
-                    textBoxStartX.toInt(),
-                    (startY - lineHeight - 4).toInt(),
-                    (textBoxStartX + textBoxWidth).toInt(),
-                    (startY + totalTextHeight + 4).toInt()
-                )
-            }
-
-            // Use more opaque background during confirmation mode
-            if (isConfirmationMode) {
-                val confirmationBackgroundPaint = Paint().apply {
-                    color = Color.argb(200, 0, 0, 0) // 78% opacity for better readability
-                    isAntiAlias = true
-                }
-                canvas.drawRect(backgroundRect, confirmationBackgroundPaint)
-                debug("Drew confirmation mode background covering entire guide rectangle")
-            } else {
-                canvas.drawRect(backgroundRect, backgroundPaint)
-            }
+        if (isVisible && mrzLines.isNotEmpty()) {
+            val backgroundRect = Rect(
+                textBoxStartX.toInt(),
+                (startY - lineHeight - 4).toInt(),
+                (textBoxStartX + textBoxWidth).toInt(),
+                (startY + totalTextHeight + 4).toInt()
+            )
+            canvas.drawRect(backgroundRect, backgroundPaint)
         }
 
-        // Draw each line of MRZ text with field highlighting
+        // Draw each line of MRZ text
         linesToDraw.forEachIndexed { index, line ->
             val y = startY + (index * lineHeight)
 
-            if (isVisible && !showPlaceholder && isConfirmationMode) {
-                // Draw with highlighting in confirmation mode for actual MRZ
-                drawLineWithHighlighting(canvas, line, textStartX, y, index, paintToUse)
-            } else {
-                // Draw normally (for placeholder and regular MRZ display)
-                canvas.drawText(line, textStartX, y, paintToUse)
-            }
+            canvas.drawText(line, textStartX, y, paintToUse)
 
             if (showPlaceholder) {
                 debug("Drew placeholder line ${index + 1} at (${textStartX.toInt()}, ${y.toInt()})")
@@ -410,149 +364,4 @@ class MrzTextOverlayView @JvmOverloads constructor(
         recalculateTextSize()
     }
 
-    /**
-     * Draw a line with character-level highlighting for important fields
-     */
-    private fun drawLineWithHighlighting(canvas: Canvas, line: String, startX: Float, y: Float, lineIndex: Int, basePaint: Paint) {
-        if (line.isEmpty()) return
-
-        // Get highlight ranges based on document type and line index
-        val highlightRanges = getHighlightRanges(lineIndex, line.length)
-
-        var currentX = startX
-
-        // Draw each character with appropriate paint
-        line.forEachIndexed { charIndex, char ->
-            val paint = when {
-                highlightRanges.importantFieldRanges.any { charIndex in it } ||
-                highlightRanges.checkDigitRanges.any { charIndex in it } -> {
-                    // Keep normal opacity for highlighted fields
-                    basePaint.textSize = basePaint.textSize
-                    basePaint
-                }
-                else -> {
-                    // Use dimmed paint for non-highlighted characters
-                    dimmedTextPaint.textSize = basePaint.textSize
-                    dimmedTextPaint
-                }
-            }
-
-            // Draw the character
-            canvas.drawText(char.toString(), currentX, y, paint)
-
-            // Move to next character position
-            currentX += paint.measureText(char.toString())
-        }
-
-        debug("Drew line with opacity highlighting: ${highlightRanges.importantFieldRanges.size} important fields, ${highlightRanges.checkDigitRanges.size} check digits highlighted (normal opacity), others dimmed")
-    }
-
-    /**
-     * Data class to hold highlight ranges
-     */
-    private data class HighlightRanges(
-        val importantFieldRanges: List<IntRange>,
-        val checkDigitRanges: List<IntRange>
-    )
-
-    /**
-     * Get highlight ranges for important fields based on document type and line
-     */
-    private fun getHighlightRanges(lineIndex: Int, lineLength: Int): HighlightRanges {
-        val importantFieldRanges = mutableListOf<IntRange>()
-        val checkDigitRanges = mutableListOf<IntRange>()
-
-        when (documentType) {
-            DocumentType.TD3 -> {
-                // TD3 format (passport, 2 lines)
-                when (lineIndex) {
-                    1 -> { // Second line (index 1)
-                        // Document number: positions 0-8
-                        importantFieldRanges.add(0..8)
-                        // Document number check digit: position 9
-                        checkDigitRanges.add(9..9)
-
-                        // Date of birth: positions 13-18
-                        importantFieldRanges.add(13..18)
-                        // DOB check digit: position 19
-                        checkDigitRanges.add(19..19)
-
-                        // Date of expiry: positions 21-26
-                        importantFieldRanges.add(21..26)
-                        // Expiry check digit: position 27
-                        checkDigitRanges.add(27..27)
-                    }
-                }
-            }
-            DocumentType.TD1 -> {
-                // TD1 format (ID card, 3 lines)
-                when (lineIndex) {
-                    0 -> { // First line
-                        // Check if extended document number format
-                        val line = mrzLines.getOrNull(0)
-                        if (line != null && lineLength > 14) {
-                            val checkChar = line.getOrNull(14)
-                            if (checkChar == '<') {
-                                // Extended format: document number spans positions 5-13 and continues from 15 until '<' or end
-                                importantFieldRanges.add(5..13)
-
-                                // Find where extended document number ends (last non-'<' character before position 30)
-                                var extendedEndPos = 14
-                                for (i in 15 until minOf(30, lineLength)) {
-                                    if (line[i] != '<') {
-                                        extendedEndPos = i
-                                    } else {
-                                        break
-                                    }
-                                }
-
-                                if (extendedEndPos > 14) {
-                                    // Add extended part (excluding the check digit at the end)
-                                    importantFieldRanges.add(15 until extendedEndPos)
-                                    // Extended document number check digit is at the end of extended part
-                                    checkDigitRanges.add(extendedEndPos..extendedEndPos)
-                                }
-                            } else {
-                                // Standard format: document number positions 5-13, check digit at 14
-                                importantFieldRanges.add(5..13)
-                                if (checkChar != null && checkChar != '<') {
-                                    checkDigitRanges.add(14..14)
-                                }
-                            }
-                        } else {
-                            // Fallback: standard format
-                            importantFieldRanges.add(5..13)
-                        }
-                    }
-                    1 -> { // Second line
-                        // Date of birth: positions 0-5
-                        importantFieldRanges.add(0..5)
-                        // DOB check digit: position 6
-                        checkDigitRanges.add(6..6)
-
-                        // Date of expiry: positions 8-13
-                        importantFieldRanges.add(8..13)
-                        // Expiry check digit: position 14
-                        checkDigitRanges.add(14..14)
-                    }
-                }
-            }
-            DocumentType.UNKNOWN -> {
-                // Try to detect format based on line content and apply TD3 rules as default
-                if (lineIndex == 1 && lineLength >= 44) {
-                    // Assume TD3 format
-                    importantFieldRanges.add(0..8)   // Document number
-                    checkDigitRanges.add(9..9)       // Doc check digit
-                    importantFieldRanges.add(13..18) // DOB
-                    checkDigitRanges.add(19..19)     // DOB check digit
-                    importantFieldRanges.add(21..26) // Expiry
-                    checkDigitRanges.add(27..27)     // Expiry check digit
-                }
-            }
-        }
-
-        debug("Highlight ranges for line $lineIndex (${documentType}): important=${importantFieldRanges.size}, checks=${checkDigitRanges.size}")
-
-        return HighlightRanges(importantFieldRanges, checkDigitRanges)
-    }
 }

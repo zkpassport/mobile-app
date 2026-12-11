@@ -1,3 +1,4 @@
+import { parseAllowedVerificationMethodsParam } from "@/lib/verificationMethodPolicy"
 import React, { useEffect } from "react"
 import { View, StyleSheet, BackHandler } from "react-native"
 import { useLocalSearchParams, router } from "expo-router"
@@ -27,6 +28,8 @@ const AccessRequestModal = () => {
     uniqueIdentifierType,
     oprfKeyId,
     returnDeepLink,
+    allowedVerificationMethods,
+    approved,
   } = useLocalSearchParams()
   const { currentPassport, settings, passports } = useSettings()
 
@@ -83,6 +86,9 @@ const AccessRequestModal = () => {
         uniqueIdentifierType: uniqueIdentifierType != null ? Number(uniqueIdentifierType) : null,
         oprfKeyId: (oprfKeyId as string) ?? null,
         returnDeepLink: (returnDeepLink as string) ?? null,
+        allowedVerificationMethods: parseAllowedVerificationMethodsParam(
+          allowedVerificationMethods,
+        ),
       }
     : null
 
@@ -98,6 +104,7 @@ const AccessRequestModal = () => {
         onClose={handleBack}
         credentialsRequest={credentialsRequest}
         passport={selectedPassport}
+        approved={approved === "true"}
       />
     </View>
   )

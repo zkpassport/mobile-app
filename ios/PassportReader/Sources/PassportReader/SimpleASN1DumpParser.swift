@@ -41,7 +41,7 @@ public class ASN1Item : CustomDebugStringConvertible {
 
         } else {
             let items = rest.components(separatedBy: ":" ).filter{ !$0.isEmpty }
-            self.type = items[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            self.type = items.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if ( items.count > 1 ) {
                 self.value = items[1].trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -117,16 +117,19 @@ public class SimpleASN1DumpParser {
             let item = ASN1Item(line: line)
             if item.depth == 0 {
                 topItem = item
-            } else if item.depth == currentParent!.depth {
-                currentParent!.parent!.addChild( item )
-            } else if item.depth > currentParent!.depth {
-                currentParent!.addChild( item )
-            } else {
-                repeat {
-                    currentParent = currentParent!.parent
-                } while currentParent!.depth > item.depth-1 && currentParent!.depth != 0
-                if currentParent!.depth == item.depth-1 {
-                    currentParent!.addChild( item )
+            } else if let parent = currentParent {
+                if item.depth == parent.depth {
+                    parent.parent?.addChild( item )
+                } else if item.depth > parent.depth {
+                    parent.addChild( item )
+                } else {
+                    var ancestor = parent.parent
+                    while let a = ancestor, a.depth > item.depth-1 && a.depth != 0 {
+                        ancestor = a.parent
+                    }
+                    if let a = ancestor, a.depth == item.depth-1 {
+                        a.addChild( item )
+                    }
                 }
             }
             currentParent = item

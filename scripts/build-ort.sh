@@ -10,9 +10,14 @@ fi
 
 set -e
 
-# Clone ONNX runtime at branch v1.22.1
-git clone --branch v1.22.1 --depth 1 --recurse-submodules --shallow-submodules https://github.com/microsoft/onnxruntime.git temp/onnxruntime
+# Clone ONNX runtime v1.22.1 (from ROCm's fork while microsoft/onnxruntime is unavailable)
+ORT_COMMIT=89746dc19a0a1ae59ebf4b16df9acab8f99f3925 # v1.22.1
+git clone --branch v1.22.1 --depth 1 --recurse-submodules --shallow-submodules https://github.com/ROCm/onnxruntime.git temp/onnxruntime
 cd temp/onnxruntime
+if [ "$(git rev-parse HEAD)" != "$ORT_COMMIT" ]; then
+  echo "Error: ONNX Runtime commit is $(git rev-parse HEAD), expected $ORT_COMMIT"
+  exit 1
+fi
 
 # Build for iOS
 if [ "$1" == "ios" ]; then

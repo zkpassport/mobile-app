@@ -4,6 +4,7 @@ import * as circuitMatcher from "@/lib/circuit-matcher"
 import * as noir from "@/lib/noir"
 import { CLOUD_PROVER_URL } from "@/lib/constants"
 import { DisclosureCircuitName } from "@zkpassport/utils"
+import type { RegistryClient } from "@zkpassport/registry"
 import {
   TimingEvents,
   getDisclosureProofParams,
@@ -13,6 +14,7 @@ import {
   StageEnum,
 } from "@/types/ProofService"
 import { PASSPORTS as FIXTURE_PASSPORTS } from "../../fixtures/passports"
+import { mockRegistryClient } from "../mockData"
 import FIXTURE_CIRCUIT_MANIFEST from "../../fixtures/circuit-manifest.json"
 
 // Mocks for dependent services
@@ -39,6 +41,11 @@ jest.mock("@/services/ProofService/IntegrityProofService", () => ({
   },
 }))
 
+const mockTier2Generate = jest.fn()
+jest.mock("@/services/ProofService/Tier2BaseProofService", () => ({
+  __esModule: true,
+  default: { getInstance: () => ({ generateBaseSubproofs: mockTier2Generate }) },
+}))
 jest.mock("@/services/ProofService/OuterProofService", () => ({
   __esModule: true,
   default: {
@@ -52,6 +59,10 @@ jest.mock("@/services/ProofService/OuterProofService", () => ({
 jest.mock("@/lib/circuit-matcher")
 jest.mock("@/lib/noir")
 jest.mock("@/lib")
+jest.mock("@/lib/certificateRoot", () => ({
+  getCertificateRootFromBaseProofs: () =>
+    BigInt("0x15dbb1200cf70bb3acb7e3f6aef4f725637fe051bd5c7f9d7f5b0e0485520f8c"),
+}))
 
 // Mock expo-device with a getter that allows dynamic changes
 let mockTotalMemory = 4 * 1024 * 1024 * 1024 // Default to 4GB
@@ -98,10 +109,10 @@ const mockDisclosureParams: getDisclosureProofParams = {
   },
   salt: "0x1234567890abcdef",
   circuitManifest: mockCircuitManifest,
+  registryClient: mockRegistryClient,
   domainName: "example.com",
   scope: "profile",
   evm: false,
-  forceLowMemoryProver: false,
   onProgress: jest.fn(),
 }
 
@@ -153,9 +164,12 @@ describe("DisclosureProofService", () => {
       expect((circuitMatcher.getDisclosureCircuits as any).mock.calls[0][3]).toBe(
         mockCircuitManifest,
       )
-      expect((circuitMatcher.getDisclosureCircuits as any).mock.calls[0][4]).toBe("example.com")
-      expect((circuitMatcher.getDisclosureCircuits as any).mock.calls[0][5]).toBe("profile")
-      expect((circuitMatcher.getDisclosureCircuits as any).mock.calls[0][6]).toBe(false)
+      expect((circuitMatcher.getDisclosureCircuits as any).mock.calls[0][4]).toBe(
+        mockRegistryClient,
+      )
+      expect((circuitMatcher.getDisclosureCircuits as any).mock.calls[0][5]).toBe("example.com")
+      expect((circuitMatcher.getDisclosureCircuits as any).mock.calls[0][6]).toBe("profile")
+      expect((circuitMatcher.getDisclosureCircuits as any).mock.calls[0][7]).toBe(false)
     })
 
     it("should handle multiple disclosure circuits", async () => {
@@ -187,9 +201,10 @@ describe("DisclosureProofService", () => {
       expect(call[1]).toEqual(evmParams.query)
       expect(call[2]).toEqual(BigInt(evmParams.salt))
       expect(call[3]).toBe(mockCircuitManifest)
-      expect(call[4]).toBe("example.com")
-      expect(call[5]).toBe("profile")
-      expect(call[6]).toBe(true)
+      expect(call[4]).toBe(mockRegistryClient)
+      expect(call[5]).toBe("example.com")
+      expect(call[6]).toBe("profile")
+      expect(call[7]).toBe(true)
     })
   })
 
@@ -608,6 +623,26 @@ describe("DisclosureProofService", () => {
       expect(mockGenerationParams.onProgress).not.toHaveBeenCalled()
     })
 
+    it("reports the certificate root and dev mode of the proofs the OPRF nodes rejected", async () => {
+      ;(circuitMatcher.getDisclosureCircuits as any).mockRejectedValue(
+        new Error("3 nodes returned service error 4501: Proof verification failed: ..."),
+      )
+
+      const error: any = await service
+        .safeGetDisclosureCircuits({
+          ...mockDisclosureParams,
+          devMode: true,
+          oprfAuthProofs: [{ name: "sig_check_dsc", proof: "base-1", version: "1.0.0" }],
+        })
+        .catch((thrown) => thrown)
+
+      expect(error.message).toBe(DisclosureProofErrors.FailedToGetDisclosureCircuits)
+      expect(error.context).toMatchObject({
+        certificate_root: "0x15dbb1200cf70bb3acb7e3f6aef4f725637fe051bd5c7f9d7f5b0e0485520f8c",
+        dev_mode: true,
+      })
+    })
+
     it("should propagate circuit fetching errors", async () => {
       ;(circuitMatcher.getDisclosureCircuits as any).mockRejectedValue(
         new Error(DisclosureProofErrors.FailedToGetDisclosureCircuits),
@@ -631,6 +666,55 @@ describe("DisclosureProofService", () => {
       })
       const lib = require("@/lib")
       ;(lib.needsLowMemoryProver as any).mockReturnValue(false)
+    })
+
+    // A client of its own, so the specs show it is the one from the params that is used
+    const requestRegistryClient = {} as RegistryClient
+
+    it("fast mode: fetches the disclosure circuits through the request's registry client", async () => {
+      const params: DisclosureProofParams = {
+        ...mockGenerationParams,
+        registryClient: requestRegistryClient,
+        credentialsRequest: {
+          ...mockGenerationParams.credentialsRequest,
+          mode: ProofModeEnum.Fast,
+        } as any,
+      }
+
+      await service.generateAccessRequestProofs(params)
+
+      const disclosureCircuitsCalls = (circuitMatcher.getDisclosureCircuits as any).mock.calls
+      const committedInputsCalls = (circuitMatcher.getCommittedInputs as any).mock.calls
+      expect(disclosureCircuitsCalls.length).toBeGreaterThan(0)
+      expect(committedInputsCalls.length).toBeGreaterThan(0)
+      for (const call of disclosureCircuitsCalls) {
+        expect(call[4]).toBe(requestRegistryClient)
+      }
+      for (const call of committedInputsCalls) {
+        expect(call[3]).toBe(requestRegistryClient)
+      }
+    })
+
+    it("compressed mode: fetches the circuits and builds the outer proof through the request's registry client", async () => {
+      const params: DisclosureProofParams = {
+        ...mockGenerationParams,
+        registryClient: requestRegistryClient,
+        credentialsRequest: {
+          ...mockGenerationParams.credentialsRequest,
+          mode: ProofModeEnum.Compressed,
+        } as any,
+      }
+
+      await service.generateAccessRequestProofs(params)
+
+      const disclosureCircuitsCalls = (circuitMatcher.getDisclosureCircuits as any).mock.calls
+      expect(disclosureCircuitsCalls.length).toBeGreaterThan(0)
+      for (const call of disclosureCircuitsCalls) {
+        expect(call[4]).toBe(requestRegistryClient)
+      }
+      expect((mockGenerateOuterProof as any).mock.calls[0][0].registryClient).toBe(
+        requestRegistryClient,
+      )
     })
 
     it("compressed mode: generates outer proof and emits only outer proof callback", async () => {
@@ -675,6 +759,34 @@ describe("DisclosureProofService", () => {
       const result = await service.generateAccessRequestProofs(params)
       expect(result.outerProof).toBeDefined()
       expect(mockGenerateOuterProof).toHaveBeenCalled()
+    })
+
+    it("compressed-evm mode: proves a camera-read ID's EVM attested ID proof for the outer", async () => {
+      const evmAttested = [{ name: "attested_id_ios_evm", proof: "0xevm" }]
+      // The placeholder proofs carry no commitments to compare
+      const check = jest
+        .spyOn(service as any, "checkCommitmentMismatch")
+        .mockImplementation(() => {})
+      ;(mockTier2Generate as any).mockResolvedValue(evmAttested)
+      const base = (mode: ProofModeEnum): DisclosureProofParams => ({
+        ...mockGenerationParams,
+        baseSubproofs: [{ name: "attested_id_ios", proof: "0xstandard" }] as any,
+        credentialsRequest: { ...mockGenerationParams.credentialsRequest, mode } as any,
+      })
+
+      await service.generateAccessRequestProofs(base(ProofModeEnum.CompressedEvm))
+      expect(mockTier2Generate).toHaveBeenCalledWith(expect.objectContaining({ evm: true }))
+      expect((mockGenerateOuterProof as any).mock.calls[0][0].baseSubproofs).toBe(evmAttested)
+
+      // The cached attested ID proof serves an outer proof verified off chain
+      ;(mockGenerateOuterProof as any).mockClear()
+      ;(mockTier2Generate as any).mockClear()
+      await service.generateAccessRequestProofs(base(ProofModeEnum.Compressed))
+      expect(mockTier2Generate).not.toHaveBeenCalled()
+      expect((mockGenerateOuterProof as any).mock.calls[0][0].baseSubproofs[0].name).toBe(
+        "attested_id_ios",
+      )
+      check.mockRestore()
     })
 
     it("throws for unknown proof mode", async () => {

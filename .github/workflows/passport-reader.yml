@@ -1,0 +1,46 @@
+name: PassportReader
+
+# A macOS runner costs about ten times a Linux one, so this runs only when the
+# reader package or its OpenSSL build changes.
+on:
+  push:
+    paths:
+      - ios/PassportReader/**
+      - scripts/build-openssl-ios.sh
+      - .github/workflows/passport-reader.yml
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+    paths:
+      - ios/PassportReader/**
+      - scripts/build-openssl-ios.sh
+      - .github/workflows/passport-reader.yml
+
+jobs:
+  passport-reader:
+    name: PassportReader (Swift)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache OpenSSL.xcframework
+        id: openssl-cache
+        uses: actions/cache@v4
+        with:
+          path: ios/PassportReader/OpenSSL.xcframework
+          key: openssl-xcframework-${{ runner.os }}-${{ hashFiles('scripts/build-openssl-ios.sh') }}
+
+      - name: Build OpenSSL.xcframework
+        if: steps.openssl-cache.outputs.cache-hit != 'true'
+        run: ./scripts/build-openssl-ios.sh
+
+      - name: Install SwiftLint
+        run: brew install swiftlint
+
+      - name: Lint
+        run: swiftlint lint --config ios/PassportReader/.swiftlint.yml ios/PassportReader/Sources
+
+      - name: Test
+        working-directory: ios/PassportReader
+        run: xcodebuild test -scheme PassportReader -destination 'platform=iOS Simulator,name=iPhone 16'

@@ -30,8 +30,9 @@ export const ModalWrapper: React.FC<ModalWrapperProps> = ({
   overlayConfig,
 }) => {
   const { registerModal, unregisterModal, updateModal } = useModalPortal()
-  const modalId = useRef(generateModalId()).current
-  const isRegistered = useRef(false)
+  // Null while hidden. Each open gets a new id: the portal removes a closing id when its
+  // close animation ends, even if the modal was reopened in the meantime.
+  const modalIdRef = useRef<string | null>(null)
 
   // Store callbacks in refs to avoid effect re-runs
   const onRequestCloseRef = useRef(onRequestClose)
@@ -61,32 +62,32 @@ export const ModalWrapper: React.FC<ModalWrapperProps> = ({
 
   // Handle visibility changes
   useEffect(() => {
-    if (visible && !isRegistered.current) {
+    if (visible && !modalIdRef.current) {
       // Modal is becoming visible
+      modalIdRef.current = generateModalId()
       registerModal(
-        modalId,
+        modalIdRef.current,
         wrappedContent,
         animationType,
         () => onRequestCloseRef.current?.(),
         overlayConfigRef.current,
       )
-      isRegistered.current = true
-    } else if (visible && isRegistered.current) {
+    } else if (visible && modalIdRef.current) {
       // Modal is already visible, update content
-      updateModal(modalId, wrappedContent)
-    } else if (!visible && isRegistered.current) {
+      updateModal(modalIdRef.current, wrappedContent)
+    } else if (!visible && modalIdRef.current) {
       // Modal is becoming hidden
-      unregisterModal(modalId)
-      isRegistered.current = false
+      unregisterModal(modalIdRef.current)
+      modalIdRef.current = null
     }
   }, [visible, wrappedContent, animationType])
 
   // Cleanup on unmount only
   useEffect(() => {
     return () => {
-      if (isRegistered.current) {
-        unregisterModal(modalId)
-        isRegistered.current = false
+      if (modalIdRef.current) {
+        unregisterModal(modalIdRef.current)
+        modalIdRef.current = null
       }
     }
   }, [])

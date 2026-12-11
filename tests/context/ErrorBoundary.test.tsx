@@ -132,7 +132,7 @@ jest.mock("expo-local-authentication", () => ({
   supportedAuthenticationTypesAsync: jest.fn(),
 }))
 
-jest.mock("expo-file-system", () => ({
+jest.mock("expo-file-system/legacy", () => ({
   documentDirectory: "/mock/document/directory/",
   readAsStringAsync: jest.fn(),
   writeAsStringAsync: jest.fn(),

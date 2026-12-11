@@ -41,34 +41,16 @@ bun run scripts/version.ts sync
 ## Other Scripts
 
 ### `build-android-release.sh`
-Builds a release APK for Android. Automatically downloads SRS files before building.
+Builds the Android release bundle.
 
 ### `build-facematch-android.sh` / `build-facematch-ios.sh`
 Builds facematch modules for Android and iOS respectively.
 
-### `download-facematch-models.sh`
-Downloads the required facematch model files for iOS and Android:
-- `arcface.ort` - Face recognition model
-- `scrfd_2.5g_bnkps.ort` - Face detection model
+### `capture-android-log.sh`
+Records everything the app prints on an attached phone, both JS and native, into a file. The Metro
+terminal shows only the JS half and drops the start of long runs. Pass a file name, or take the
+default. Long number arrays are shortened so the file stays readable.
 
-**Usage:**
-```bash
-./scripts/download-facematch-models.sh
-```
-
-### `download-srs.sh`
-Downloads the SRS for log dyadic 21 (allowing proving of circuits up to 2**21 gates). The script downloads the file once to `temp/srs_21.local` and then copies it to all required locations:
-- `ios/srs_21.local`
-- `android/proving_artifacts/src/main/assets/srs_21.local`
-- `android/app/src/main/res/raw/srs_21.local`
-
-The script is idempotent - it will skip downloading if the temp file exists and skip copying if target files already exist.
-
-**Usage:**
-```bash
-./scripts/download-srs.sh
-```
-
-**Note:** This script is automatically called:
-- During EAS builds (via prebuildCommand in eas.json)
-- When running `./scripts/build-android-release.sh`
+### `measure-android-size.sh`
+Builds the release bundle and prints the download size Google Play would deliver to an arm64 phone.
+Needs `bundletool` (`brew install bundletool`). Pass `--no-build` to reuse the last bundle.

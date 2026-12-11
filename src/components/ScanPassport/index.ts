@@ -1,4 +1,7 @@
 export * from "./PrepareID"
+export * from "./CheckingID"
 export * from "./ChooseID"
 export * from "./GetReadyToScan"
 export * from "./ManualMRZEditor"
+export * from "./FaceMatchStep"
+export * from "./RegularPassportScan"

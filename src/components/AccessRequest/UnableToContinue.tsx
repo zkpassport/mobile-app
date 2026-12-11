@@ -1,33 +1,19 @@
 import React from "react"
-import { View, StyleSheet, Image } from "react-native"
-import { LinearGrad } from "../ui/Text/LinearGradient"
+import { View, Text, StyleSheet, Image } from "react-native"
 import { useTranslation } from "react-i18next"
 
 export const UnableToContinue: React.FC = () => {
   const { t } = useTranslation()
   return (
     <View style={styles.container}>
-      <View style={styles.content}>
-        <Image
-          source={require("@/assets/images/icons/AlertTriangle.png")}
-          style={styles.alertTriangleIcon}
-          resizeMode="contain"
-        />
-        <View style={styles.textContainer}>
-          <LinearGrad
-            text={t("UnableToContinue.title")}
-            colors={["#F2DCB0", "#F6D38F"]}
-            textStyle={styles.title}
-            containerStyle={styles.titleWrapper}
-          />
-
-          <LinearGrad
-            text={t("UnableToContinue.description")}
-            colors={["#F2DCB0", "#F6D38F"]}
-            textStyle={styles.message}
-            containerStyle={styles.messageWrapper}
-          />
-        </View>
+      <Image
+        source={require("@/assets/images/icons/AlertTriangle.png")}
+        style={styles.icon}
+        resizeMode="contain"
+      />
+      <View style={styles.text}>
+        <Text style={styles.title}>{t("UnableToContinue.title")}</Text>
+        <Text style={styles.description}>{t("UnableToContinue.description")}</Text>
       </View>
     </View>
   )
@@ -35,42 +21,36 @@ export const UnableToContinue: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: "#1A2655",
-    borderWidth: 1,
-    borderColor: "#F2DCB0",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 16,
-  },
-  content: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 8,
+    gap: 12,
+    backgroundColor: "rgba(230, 101, 126, 0.10)",
+    borderWidth: 1,
+    borderColor: "rgba(230, 101, 126, 0.45)",
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 16,
   },
-  alertTriangleIcon: {
+  icon: {
     width: 18,
     height: 18,
+    marginTop: 1,
+    tintColor: "#E6657E",
   },
-  textContainer: {
+  text: {
     flex: 1,
-    gap: 8,
-  },
-  titleWrapper: {
-    width: "100%",
+    gap: 6,
   },
   title: {
     fontSize: 16,
     fontWeight: "700",
-    lineHeight: 18,
+    lineHeight: 22,
     color: "#FFFFFF",
   },
-  messageWrapper: {
-    width: "100%",
-  },
-  message: {
-    fontSize: 12,
-    fontWeight: "500",
-    lineHeight: 18,
-    color: "#FFFFFF",
+  description: {
+    fontSize: 13,
+    fontWeight: "400",
+    lineHeight: 19,
+    color: "#F2C6D0",
   },
 })

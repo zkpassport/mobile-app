@@ -3,10 +3,10 @@ import { Platform, AppState } from "react-native"
 import { usePassportScanning } from "@/hooks/usePassportScanning"
 import MrzScanService from "@/services/MrzScanService"
 import NfcScanService, { NfcErrorType } from "@/services/NfcScanService"
-import { createMRZReadError, createNFCScanError } from "@/lib/errorUtils"
+import { createKeyRefusedError, createMRZReadError, createNFCScanError } from "@/lib/errorUtils"
 import * as permissions from "@/lib/permissions"
 import { PASSPORTS } from "../../fixtures/passports"
-import { DocumentType } from "@/types/DocumentInfo"
+import { DocumentType, IdSupport } from "@/types/DocumentInfo"
 import { reportEvent } from "@/services/EventReportingService"
 
 // Mock dependencies
@@ -33,7 +33,9 @@ describe("usePassportScanning", () => {
     checkNFCEnabled: jest.fn(),
     cancel: jest.fn(),
     goToNfcSetting: jest.fn(),
-    IDSupported: jest.fn(),
+    fetchCertificates: jest.fn(),
+    checkIdSupportLocally: jest.fn(),
+    checkIdSupport: jest.fn(),
   }
 
   beforeEach(() => {
@@ -44,13 +46,17 @@ describe("usePassportScanning", () => {
     ;(NfcScanService.getInstance as jest.Mock).mockReturnValue(mockNfcService)
     ;(permissions.waitForBiometricMessage as jest.Mock).mockResolvedValue(true)
     ;(createMRZReadError as jest.Mock).mockImplementation(
-      (mrz, isNfcError, isInvalidMrz) =>
-        new Error(`MRZ Error: ${mrz}, NFC: ${isNfcError}, Invalid: ${isInvalidMrz}`),
+      (mrz, wasManuallyEntered) => new Error(`MRZ Error: ${mrz}, Manual: ${wasManuallyEntered}`),
+    )
+    ;(createKeyRefusedError as jest.Mock).mockImplementation(
+      ({ inputMethod }) => new Error(`Key refused: ${inputMethod}`),
     )
     ;(createNFCScanError as jest.Mock).mockImplementation(
       (error, docType) => new Error(`NFC Error: ${error}, DocType: ${docType}`),
     )
-    mockNfcService.IDSupported.mockResolvedValue(true)
+    mockNfcService.fetchCertificates.mockResolvedValue([])
+    mockNfcService.checkIdSupportLocally.mockReturnValue(IdSupport.SUPPORTED)
+    mockNfcService.checkIdSupport.mockResolvedValue(IdSupport.SUPPORTED)
 
     // Mock Platform
     Platform.OS = "ios"
@@ -238,6 +244,28 @@ describe("usePassportScanning", () => {
       })
       expect(result.current.showMrzTimeoutModal).toBe(true)
     })
+
+    it("should hand over to manual entry without reporting a failure", async () => {
+      mockMrzService.scan.mockResolvedValueOnce({
+        success: false,
+        isManualEntry: true,
+      })
+
+      const { result } = renderHook(() => usePassportScanning())
+
+      let scanResult
+      await act(async () => {
+        scanResult = await result.current.scanMrz(documentType)
+      })
+
+      expect(scanResult).toEqual({
+        success: false,
+        manualEntry: true,
+        timing: expect.objectContaining({ operation_type: "mrz_scan" }),
+      })
+      expect(result.current.showMrzTimeoutModal).toBe(false)
+      expect(reportEvent).not.toHaveBeenCalled()
+    })
   })
 
   describe("NFC Scanning", () => {
@@ -255,10 +283,8 @@ describe("usePassportScanning", () => {
       )
       mockMrzService.getCountryCodeFromMRZ.mockReturnValue("USA")
 
-      const onNfcSuccess = jest.fn()
       const { result } = renderHook(() =>
         usePassportScanning({
-          onNfcSuccess,
           initialStep: "PREPARE_ID", // Start at PREPARE_ID to properly initialize NFC timing
         }),
       )
@@ -274,25 +300,21 @@ describe("usePassportScanning", () => {
       })
 
       expect(permissions.waitForBiometricMessage).toHaveBeenCalled()
-      expect(mockNfcService.scanWithResult).toHaveBeenCalledWith(testMrz)
+      expect(mockNfcService.scanWithResult).toHaveBeenCalledWith(testMrz, { tryLookAlikes: true })
       // Check the scan result
       expect(scanResult).toEqual({
         success: true,
         passport: PASSPORTS.john,
+        idSupport: IdSupport.SUPPORTED,
         timing: expect.any(Object),
       })
-      expect(onNfcSuccess).toHaveBeenCalledWith(
-        expect.objectContaining({
-          mrz: PASSPORTS.john.mrz,
-          passportNumber: PASSPORTS.john.passportNumber,
-        }),
-      )
       expect(reportEvent).toHaveBeenCalledWith(
         "nfc_scan_succeeded",
         {
           duration_ms: expect.any(Number),
           attempt_number: 1,
           document_type: DocumentType.PASSPORT,
+          manual_entry: false,
         },
         null,
         expect.objectContaining({
@@ -303,6 +325,7 @@ describe("usePassportScanning", () => {
       expect(scanResult).toEqual({
         success: true,
         passport: PASSPORTS.john,
+        idSupport: IdSupport.SUPPORTED,
         timing: expect.objectContaining({
           operation_type: "nfc_scan",
           time_elapsed_ms: expect.any(Number),
@@ -314,6 +337,66 @@ describe("usePassportScanning", () => {
         }),
       })
       expect(result.current.nfcAttempts).toBe(0)
+    })
+
+    it("should ask for the checking screen once the chip is read", async () => {
+      mockNfcService.scanWithResult.mockResolvedValueOnce({
+        success: true,
+        passport: PASSPORTS.john,
+      })
+      const onIdCheckStarted = jest.fn()
+
+      const { result } = renderHook(() => usePassportScanning({ onIdCheckStarted }))
+
+      await act(async () => {
+        await result.current.scanNfc("test-mrz")
+      })
+
+      expect(onIdCheckStarted).toHaveBeenCalledTimes(1)
+    })
+
+    it("should return unknown when the ID check does not finish in time", async () => {
+      jest.useFakeTimers()
+      try {
+        mockNfcService.scanWithResult.mockResolvedValueOnce({
+          success: true,
+          passport: PASSPORTS.john,
+        })
+        // A check that never finishes
+        mockNfcService.checkIdSupport.mockReturnValueOnce(new Promise(() => {}))
+
+        const { result } = renderHook(() => usePassportScanning())
+
+        let scanResult: any
+        await act(async () => {
+          const scan = result.current.scanNfc("test-mrz")
+          await jest.advanceTimersByTimeAsync(15000)
+          scanResult = await scan
+        })
+
+        expect(scanResult).toMatchObject({ idSupport: IdSupport.UNKNOWN })
+      } finally {
+        jest.useRealTimers()
+      }
+    })
+
+    it("should report an unsupported ID from the local checks when certificates are missing", async () => {
+      mockNfcService.scanWithResult.mockResolvedValueOnce({
+        success: true,
+        passport: PASSPORTS.john,
+      })
+      mockNfcService.fetchCertificates.mockResolvedValueOnce(null)
+      mockNfcService.checkIdSupportLocally.mockReturnValueOnce(IdSupport.UNSUPPORTED)
+
+      const { result } = renderHook(() => usePassportScanning())
+
+      let scanResult: any
+      await act(async () => {
+        scanResult = await result.current.scanNfc("test-mrz")
+      })
+
+      expect(scanResult).toMatchObject({ idSupport: IdSupport.UNSUPPORTED })
+      expect(mockNfcService.checkIdSupport).not.toHaveBeenCalled()
     })
 
     it("should scan NFC with override MRZ", async () => {
@@ -329,7 +412,9 @@ describe("usePassportScanning", () => {
         await result.current.scanNfc(overrideMrz)
       })
 
-      expect(mockNfcService.scanWithResult).toHaveBeenCalledWith(overrideMrz)
+      expect(mockNfcService.scanWithResult).toHaveBeenCalledWith(overrideMrz, {
+        tryLookAlikes: true,
+      })
     })
 
     it("should throw error when no MRZ is available", async () => {
@@ -426,6 +511,28 @@ describe("usePassportScanning", () => {
       })
     })
 
+    it("does not guess look-alike numbers for details the user changed", async () => {
+      mockNfcService.scanWithResult.mockResolvedValueOnce({
+        success: false,
+        errorType: NfcErrorType.MRZ_AUTH_FAILED,
+      })
+      const { result } = renderHook(() => usePassportScanning())
+      act(() => {
+        result.current.setMrz("test-mrz")
+        result.current.setEditedMrzFields(["documentNumber"])
+      })
+
+      let scanResult
+      await act(async () => {
+        scanResult = await result.current.scanNfc()
+      })
+
+      expect(mockNfcService.scanWithResult).toHaveBeenCalledWith("test-mrz", {
+        tryLookAlikes: false,
+      })
+      expect(scanResult).toMatchObject({ error: new Error("Key refused: camera_edited") })
+    })
+
     it("should handle MRZ authentication failure", async () => {
       const testMrz = "test-mrz"
       mockNfcService.scanWithResult.mockResolvedValueOnce({
@@ -444,17 +551,18 @@ describe("usePassportScanning", () => {
         scanResult = await result.current.scanNfc()
       })
 
-      expect(createMRZReadError).toHaveBeenCalledWith(
-        testMrz,
-        true,
-        false,
-        "passport",
-        undefined,
+      expect(scanResult).toMatchObject({
+        success: false,
+        mrzError: true,
+        error: new Error("Key refused: camera"),
+      })
+      expect(createKeyRefusedError).toHaveBeenCalledWith(
         expect.objectContaining({
-          operation_type: "nfc_scan",
-          time_elapsed_ms: expect.any(Number),
-          metadata: expect.objectContaining({
-            error_details: "mrz_authentication_failed",
+          documentType: "passport",
+          editedFields: [],
+          timing: expect.objectContaining({
+            operation_type: "nfc_scan",
+            metadata: expect.objectContaining({ error_details: "mrz_authentication_failed" }),
           }),
         }),
       )

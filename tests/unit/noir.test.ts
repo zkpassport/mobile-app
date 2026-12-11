@@ -1,5 +1,12 @@
 import { NativeModules } from "react-native"
 
+jest.mock("@/lib/remoteFile", () => ({
+  ...jest.requireActual("@/lib/remoteFile"),
+  ensureRemoteFile: jest.fn(),
+  isRemoteFileOnDisk: jest.fn(),
+}))
+jest.mock("@/services/EventReportingService", () => ({ reportEvent: jest.fn() }))
+
 type Deferred<T> = {
   promise: Promise<T>
   resolve: (value: T) => void
@@ -82,5 +89,101 @@ describe("generateProof queueing", () => {
 
     second.resolve({ proof: "00000000proof-two" })
     await expect(proofPromise2).resolves.toEqual({ proofWithPublicInputs: "proof-two" })
+  })
+})
+
+describe("setupCircuit", () => {
+  const nativeSetupCircuit = jest.fn()
+  let noir: typeof import("@/lib/noir")
+  let remoteFile: jest.Mocked<typeof import("@/lib/remoteFile")>
+  let reportEvent: jest.Mock
+
+  beforeEach(() => {
+    jest.resetModules()
+    nativeSetupCircuit.mockReset()
+    ;(NativeModules as any).NoirModule = { setupCircuit: nativeSetupCircuit }
+    jest.isolateModules(() => {
+      noir = require("@/lib/noir")
+      remoteFile = require("@/lib/remoteFile")
+      reportEvent = require("@/services/EventReportingService").reportEvent
+    })
+  })
+
+  it("downloads the SRS for this platform and hands its path to the native module", async () => {
+    remoteFile.ensureRemoteFile.mockResolvedValue("/cache/srs.dat")
+    nativeSetupCircuit.mockResolvedValue({ circuitId: "circuit-1" })
+    const circuit = { size: 1_000_000 } as any
+
+    await expect(noir.setupCircuit(circuit, true)).resolves.toBe("circuit-1")
+
+    // 2^20 gates on iOS (the jest default platform): (2^20 + 1) points of 64 bytes
+    expect(remoteFile.ensureRemoteFile.mock.calls[0][0]).toEqual({
+      url: expect.any(String),
+      fileName: "srs.dat",
+      bytes: 67_108_928,
+      headers: { Range: "bytes=8-67108935" },
+    })
+    expect(nativeSetupCircuit).toHaveBeenCalledWith(
+      JSON.stringify(circuit),
+      1_000_000,
+      true,
+      "/cache/srs.dat",
+      1_048_576,
+    )
+  })
+
+  it("skips the download once the prover holds the SRS, even if the file is gone", async () => {
+    remoteFile.ensureRemoteFile.mockResolvedValue("/cache/srs.dat")
+    nativeSetupCircuit.mockResolvedValue({ circuitId: "circuit-1" })
+
+    await noir.setupCircuit({ size: 1_000_000 } as any)
+    remoteFile.ensureRemoteFile.mockClear()
+
+    await noir.setupCircuit({ size: 1_000_000 } as any)
+    await noir.waitForSrsDownload(jest.fn())
+
+    expect(remoteFile.ensureRemoteFile).not.toHaveBeenCalled()
+  })
+
+  it("reports a failed download and never calls the native module", async () => {
+    remoteFile.ensureRemoteFile.mockRejectedValue(
+      new remoteFile.RemoteFileError("download_failed", "offline"),
+    )
+
+    // Not a circuit error: that path retries the whole proof and drops the base proofs.
+    await expect(noir.setupCircuit({} as any)).rejects.toMatchObject({
+      errorType: "DOWNLOAD_ERROR",
+      errorSubType: "download_failed",
+    })
+
+    expect(reportEvent).toHaveBeenCalledWith("srs_download_failed", {
+      reason: "download_failed",
+      duration_ms: expect.any(Number),
+    })
+    expect(nativeSetupCircuit).not.toHaveBeenCalled()
+  })
+})
+
+describe("waitForSrsDownload", () => {
+  let noir: typeof import("@/lib/noir")
+  let remoteFile: jest.Mocked<typeof import("@/lib/remoteFile")>
+
+  beforeEach(() => {
+    jest.resetModules()
+    jest.isolateModules(() => {
+      noir = require("@/lib/noir")
+      remoteFile = require("@/lib/remoteFile")
+    })
+  })
+
+  it("fails with a download error, so the request stops before the proofs", async () => {
+    remoteFile.isRemoteFileOnDisk.mockResolvedValue(false)
+    remoteFile.ensureRemoteFile.mockRejectedValue(
+      new remoteFile.RemoteFileError("download_failed", "offline"),
+    )
+
+    await expect(noir.waitForSrsDownload(jest.fn())).rejects.toMatchObject({
+      errorType: "DOWNLOAD_ERROR",
+    })
   })
 })

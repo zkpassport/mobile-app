@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from "react"
-import { View, Text, StyleSheet, Image, BackHandler, Animated, Linking } from "react-native"
+import { View, Text, StyleSheet, Image, BackHandler, Animated } from "react-native"
 import { ModalWrapper } from "./ModalWrapper"
 import { PrimaryButton } from "@/components/ui/Buttons"
 import { ChevronRightIcon } from "lucide-react-native"
 import Checkmark from "@/assets/images/icons/Checkmark"
 import { PaginationButtons } from "../ui/Buttons/PaginationButtons"
 import { PrivacyFeature } from "../ui/Text/PrivacyFeature"
+import { TermsNotice } from "../ui/Text/TermsNotice"
 import { ModalHandle } from "../ui/ModalHandle"
 import { useModalSwipeDown } from "@/hooks/useModalSwipeDown"
 import { t } from "i18next"
@@ -172,32 +173,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ visible, onCom
             </View>
           </View>
 
-          <Text
-            style={[styles.termsNotice, page !== MAX_PAGE && styles.termsNoticeHidden]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-          >
-            {t("onboardingModal.agreePrefix")}
-            <Text
-              style={styles.termsLink}
-              onPress={
-                page === MAX_PAGE ? () => Linking.openURL("https://zkpassport.id/terms") : undefined
-              }
-            >
-              {t("onboardingModal.termsLink")}
-            </Text>
-            {t("onboardingModal.and")}
-            <Text
-              style={styles.termsLink}
-              onPress={
-                page === MAX_PAGE
-                  ? () => Linking.openURL("https://zkpassport.id/privacy-policy")
-                  : undefined
-              }
-            >
-              {t("onboardingModal.privacyLink")}
-            </Text>
-          </Text>
+          <TermsNotice
+            linksEnabled={page === MAX_PAGE}
+            style={page !== MAX_PAGE && styles.termsNoticeHidden}
+          />
         </Animated.View>
       </View>
     </ModalWrapper>
@@ -258,19 +237,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   buttonContainer: {},
-  termsNotice: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: "rgba(251, 251, 251, 0.6)",
-    textAlign: "center",
-    paddingHorizontal: 16,
-    paddingTop: 8,
-  },
   termsNoticeHidden: {
     opacity: 0,
-  },
-  termsLink: {
-    color: "rgba(251, 251, 251, 0.85)",
-    textDecorationLine: "underline",
   },
 })

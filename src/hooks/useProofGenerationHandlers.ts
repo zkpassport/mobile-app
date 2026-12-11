@@ -12,9 +12,11 @@ import { ProofGenerationHandlersParams, StageEnum } from "@/types/ProofService"
 export const useProofGenerationHandlers = ({
   accessRequestTimerRef,
   animateProgress,
+  clearProgressAnimation,
   setLoadingText,
   getLoadingText,
   getBaseProofProgressShare,
+  isLoading,
   credentialsRequest,
   notifyError,
   setProgress,
@@ -79,6 +81,8 @@ export const useProofGenerationHandlers = ({
 
   // Set up proof generation event listener
   useEffect(() => {
+    // The bar is only on screen after the user accepts; moving it before makes it jump back
+    if (!isLoading) return
     // Check if base subproofs are already being generated when component mounts
     if (settings.generatingBaseSubproofs && settings.currentProofGenerationProgress) {
       const currentEvent = settings.currentProofGenerationProgress
@@ -98,6 +102,8 @@ export const useProofGenerationHandlers = ({
         )
       } else if (currentEvent.stage === StageEnum.Complete) {
         const completedProgress = currentEvent.proofIndex * progressShare + 5
+        // Stop the running animation first, or its next step pulls the bar back down
+        clearProgressAnimation()
         safeSetProgress(completedProgress)
       }
 
@@ -111,6 +117,8 @@ export const useProofGenerationHandlers = ({
       }
     }
   }, [
+    isLoading,
+    clearProgressAnimation,
     settings.generatingBaseSubproofs,
     settings.currentProofGenerationProgress,
     safeAnimateProgress,

@@ -17,6 +17,8 @@ interface IDCardPreviewProps {
   rounded?: boolean
   backgroundColor?: string
   isExpired?: boolean
+  /** A short reason the ID can't be chosen, shown where "expired" would be */
+  tag?: string
 }
 
 export const IDCardPreview = ({
@@ -29,6 +31,7 @@ export const IDCardPreview = ({
   rounded = true,
   backgroundColor = "#2A3771",
   isExpired = false,
+  tag,
 }: IDCardPreviewProps) => {
   const { t } = useTranslation()
   let countryCode: string | undefined
@@ -54,10 +57,12 @@ export const IDCardPreview = ({
     }
   }
 
+  const dimmed = isExpired || !!tag
+
   return (
     <View>
       <View style={[styles.container, { backgroundColor, borderRadius: rounded ? 18 : 0 }]}>
-        <View style={[styles.flagContainer, { opacity: isExpired ? 0.5 : 1 }]}>
+        <View style={[styles.flagContainer, { opacity: dimmed ? 0.5 : 1 }]}>
           {countryCode && countryCode.length === 2 && countryCode !== "ZK" ? (
             <CountryFlag style={styles.flag} isoCode={countryCode} size={40} />
           ) : (
@@ -69,12 +74,12 @@ export const IDCardPreview = ({
           )}
         </View>
         <View style={styles.idCardContent}>
-          <Text style={[styles.idCardType, { opacity: isExpired ? 0.5 : 1 }]}>{type}</Text>
-          <Text style={[styles.idCardName, { opacity: isExpired ? 0.5 : 1 }]}>{name}</Text>
+          <Text style={[styles.idCardType, { opacity: dimmed ? 0.5 : 1 }]}>{type}</Text>
+          <Text style={[styles.idCardName, { opacity: dimmed ? 0.5 : 1 }]}>{name}</Text>
         </View>
-        {isExpired && (
+        {dimmed && (
           <View style={styles.expiredContainer}>
-            <Text style={styles.expiredText}>{t("expired")}</Text>
+            <Text style={styles.expiredText}>{tag ?? t("expired")}</Text>
           </View>
         )}
         {showChevron &&

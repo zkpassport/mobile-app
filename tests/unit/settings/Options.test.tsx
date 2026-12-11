@@ -20,12 +20,6 @@ jest.mock("@/assets/images/icons/Question", () => ({
 }))
 
 // Mock services
-jest.mock("@/services/facematch/facematch", () => ({
-  FaceMatchService: jest.fn().mockImplementation(() => ({
-    removeKeyId: jest.fn().mockResolvedValue(undefined),
-  })),
-}))
-
 jest.mock("@/services/BridgeRequest", () => ({
   BridgeRequestStorage: jest.fn().mockImplementation(() => ({
     clear: jest.fn().mockResolvedValue(undefined),
@@ -149,6 +143,8 @@ describe("OptionsPage", () => {
     passportNumber: "AB1234567",
     firstName: "John",
     lastName: "Doe",
+    // A chip passport, so the technical page is offered
+    sod: {},
   }
 
   beforeEach(() => {
@@ -209,6 +205,20 @@ describe("OptionsPage", () => {
       expect(getByText(t("settings.options.deleteID"))).toBeTruthy()
       expect(getByText(t("settings.options.technicalInfo"))).toBeTruthy()
       expect(getByText(t("settings.options.help"))).toBeTruthy()
+    })
+
+    it("leaves out the technical page for a passport read by camera", () => {
+      const { sod: _sod, ...cameraPassport } = mockPassport
+      const { getByText, queryByText } = render(
+        <OptionsPage
+          passport={cameraPassport as any}
+          onBack={mockOnBack}
+          onDeleteComplete={mockOnDeleteComplete}
+        />,
+      )
+
+      expect(queryByText(t("settings.options.technicalInfo"))).toBeNull()
+      expect(getByText(t("settings.options.deleteID"))).toBeTruthy()
     })
   })
 

@@ -2,14 +2,14 @@ import { v4 as uuidv4 } from "uuid"
 import { HistoryItem, HistoryItemMetadata } from "@/types"
 import { MySettings } from "@/context/SettingsContext"
 import { QRCodeData, PassportViewModel } from "@zkpassport/utils"
-import { CriteriaItem } from "@/components/AccessRequest"
+import { RequestedItems } from "@/lib/requestedItems"
 import { getDocumentType, getIssuingCountryCode } from "@/lib/credentials"
 
 export interface CreateHistoryItemParams {
   passportId: string
   passport: PassportViewModel
   credentialsRequest: QRCodeData
-  accessItems: CriteriaItem[]
+  requestedItems: RequestedItems
 }
 
 export interface HistoryServiceContext {
@@ -56,14 +56,14 @@ export class HistoryService {
    * Create a history item object
    */
   static createHistoryItem(params: CreateHistoryItemParams): HistoryItem {
-    const { passportId, passport, credentialsRequest, accessItems } = params
+    const { passportId, passport, credentialsRequest, requestedItems } = params
 
     const metadata: HistoryItemMetadata = {
       countryCode: getIssuingCountryCode(passport),
       idType: getDocumentType(passport.mrz, getIssuingCountryCode(passport), passport.nationality),
       timestamp: new Date().toISOString(),
       name: passport.name,
-      accessItems,
+      requestedItems,
     }
 
     return {
@@ -71,6 +71,23 @@ export class HistoryService {
       passportId,
       metadata,
       request: credentialsRequest,
+    }
+  }
+
+  /**
+   * Requested items to display, converting entries saved by older app versions
+   */
+  static getRequestedItems(item: HistoryItem): RequestedItems {
+    if (item.metadata.requestedItems) {
+      return item.metadata.requestedItems
+    }
+    return {
+      shared: [],
+      attached: [],
+      checks: (item.metadata.accessItems ?? []).map(({ question, passed }) => ({
+        label: question,
+        status: passed ? "met" : "notMet",
+      })),
     }
   }
 

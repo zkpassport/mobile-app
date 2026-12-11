@@ -1,13 +1,26 @@
 import React from "react"
-import { render, fireEvent, waitFor } from "@testing-library/react-native"
+import { act, render, fireEvent, waitFor } from "@testing-library/react-native"
 import AccessRequestView from "@/components/AccessRequestView"
 import { StorageProvider } from "@/context/StorageContext"
 import { ErrorProvider } from "@/context/ErrorContext"
 import { PASSPORTS } from "@/assets/mock-data/passport"
 import { ErrorType, ZKPassportError } from "@/types/Error"
+import { reportEvent } from "@/services/EventReportingService"
 import { t } from "i18next"
+import type { Query } from "@zkpassport/utils"
 
 const storage = (global as any).__TEST_STORAGE__
+
+jest.mock("@/services/facematch/models", () => ({
+  prefetchFaceMatchModels: jest.fn(),
+  ensureFaceMatchModels: jest.fn(() => new Promise(() => {})),
+  FACEMATCH_MODELS_MB: 178,
+}))
+
+jest.mock("@/lib/noir", () => ({
+  ...jest.requireActual("@/lib/noir"),
+  waitForSrsDownload: jest.fn().mockResolvedValue(undefined),
+}))
 
 jest.mock("expo-haptics", () => ({
   impactAsync: jest.fn(),
@@ -113,32 +126,18 @@ jest.mock("lucide-react-native", () => {
   const React = require("react")
   const MockIcon = (props: any) => React.createElement("View", props)
   return {
-    // Icons used directly in component
     ChevronDown: MockIcon,
     ChevronUp: MockIcon,
     ChevronDownIcon: MockIcon,
     ChevronUpIcon: MockIcon,
     InformationCircleIcon: MockIcon,
-    MinusIcon: MockIcon,
-    PlusIcon: MockIcon,
-    CheckIcon: MockIcon,
     AlertTriangleIcon: MockIcon,
-    // Icons used in SlideToConfirm, AccessRequestView, CloseButton
+    Check: MockIcon,
+    X: MockIcon,
     ArrowRight: MockIcon,
     ArrowDown: MockIcon,
-    X: MockIcon,
-    // Icons used via credentials.ts
-    CakeIcon: MockIcon,
-    CalendarX: MockIcon,
-    Earth: MockIcon,
-    FileText: MockIcon,
-    Fingerprint: MockIcon,
-    Globe: MockIcon,
-    IdCardIcon: MockIcon,
-    NetworkIcon: MockIcon,
-    SignatureIcon: MockIcon,
-    UserRoundSearch: MockIcon,
-    VenusAndMars: MockIcon,
+    Undo2: MockIcon,
+    Lock: MockIcon,
   }
 })
 
@@ -150,9 +149,15 @@ jest.mock("@react-native-masked-view/masked-view", () => {
   }
 })
 
+jest.mock("@/services/EventReportingService", () => ({
+  ...jest.requireActual("@/services/EventReportingService"),
+  reportEvent: jest.fn(),
+}))
+
 // WebSocket fns we can assert on (prefixed with mock to allow jest.mock access)
 const mockWsFns = {
   isDomainVerified: true,
+  domainTrust: undefined as { status: string } | undefined,
   notifyAccept: jest.fn().mockResolvedValue(true),
   notifyReject: jest.fn().mockResolvedValue(true),
   notifyError: jest.fn().mockResolvedValue(true),
@@ -172,6 +177,7 @@ jest.mock("@/context/QRScannerContext", () => ({
     scannedData: null,
     setScannedData: jest.fn(),
     clearScannedData: jest.fn(),
+    closeScanner: jest.fn(),
   }),
 }))
 
@@ -244,11 +250,18 @@ jest.mock("@/lib/circuit-matcher", () => ({
   clearCachedCircuitManifest: jest.fn(),
 }))
 
-// Mock RegistryClient so the cached-proof cert-root check passes without a real RPC call.
+// Mock the registry client so the cached-proof cert-root check passes without a real RPC call.
+// Like the real factory, it throws for arbitrum, which has no registry.
 jest.mock("@zkpassport/registry", () => ({
-  RegistryClient: jest.fn().mockImplementation(() => ({
-    getLatestCertificateRoot: jest.fn().mockResolvedValue("0x11"),
-  })),
+  createRegistryClient: jest.fn((chain: string) => {
+    if (chain === "arbitrum") {
+      throw new Error("Unsupported chain: arbitrum")
+    }
+    return {
+      chain,
+      getLatestCertificateRoot: jest.fn().mockResolvedValue("0x11"),
+    }
+  }),
 }))
 
 // Mock services so disclosure proofs throw a typed error
@@ -447,12 +460,177 @@ describe("AccessRequestView Integration - Happy Path", () => {
 
     // Done UI shown
     await waitFor(() => expect(getByText(t("eventPage.title.verified"))).toBeTruthy())
-    expect(getByText(t("eventPage.description.verified"))).toBeTruthy()
+    expect(getByText(t("resultSentNamed", { name: "Test Service" }))).toBeTruthy()
+    expect(getByText(t("returnToWebsite"))).toBeTruthy()
 
-    // Wait for EventPage countdown to complete
-    await waitFor(() => expect(getByText(t("close") + " (5s)")).toBeTruthy(), { timeout: 5000 })
-
-    // Modal should close after EventPage countdown (5s) + buffer
-    await waitFor(() => expect(onClose).toHaveBeenCalled(), { timeout: 8000 })
+    // The done screen waits for the user instead of closing itself
+    fireEvent.press(getByText(t("done")))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
   }, 15000)
+})
+
+describe("AccessRequestView Integration - Request the ID cannot satisfy", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  it("reports request_blocked once the failed criteria are known, instead of request_rejected on close", async () => {
+    const credentialsRequest = {
+      domain: "example.com",
+      pubkey: "request-pubkey-1",
+      mode: "fast",
+      service: { name: "Test Service" },
+      query: { age: { lt: 18 } },
+    } as any
+
+    const { getByText } = render(
+      <Wrapper>
+        <AccessRequestView
+          onClose={jest.fn()}
+          credentialsRequest={credentialsRequest}
+          passport={PASSPORTS.john}
+        />
+      </Wrapper>,
+    )
+
+    await waitFor(() =>
+      expect(reportEvent).toHaveBeenCalledWith(
+        "request_blocked",
+        expect.objectContaining({ reason: "criteria_not_met" }),
+        "request-pubkey-1",
+      ),
+    )
+
+    // The mocked actions render a close button when the request cannot be approved
+    fireEvent.press(getByText("close"))
+
+    await waitFor(() => expect(mockWsFns.notifyReject).toHaveBeenCalled())
+    expect(reportEvent).not.toHaveBeenCalledWith(
+      "request_rejected",
+      expect.anything(),
+      expect.anything(),
+    )
+  })
+})
+
+describe("AccessRequestView Integration - Registry chain", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  const renderRequest = (query: Query) =>
+    render(
+      <Wrapper>
+        <AccessRequestView
+          onClose={jest.fn()}
+          credentialsRequest={
+            {
+              domain: "example.com",
+              mode: "fast",
+              service: {
+                name: "Test Service",
+                logo: "https://example.com/logo.png",
+                purpose: "For testing",
+              },
+              query,
+            } as any
+          }
+          passport={PASSPORTS.john}
+        />
+      </Wrapper>,
+    )
+
+  it("proves with the registry client of the chain the request is bound to", async () => {
+    const { getByText } = renderRequest({ age: { gte: 18 }, bind: { chain: "base" } })
+
+    fireEvent.press(getByText("confirm"))
+
+    const baseRegistryClient = expect.objectContaining({ chain: "base" })
+    await waitFor(() =>
+      expect(mockGenerateAccessRequestProofs).toHaveBeenCalledWith(
+        expect.objectContaining({ registryClient: baseRegistryClient }),
+      ),
+    )
+    expect(mockGetBaseSubproofs).toHaveBeenCalledWith(
+      expect.any(String),
+      PASSPORTS.john,
+      baseRegistryClient,
+    )
+  })
+
+  it("tells the requesting site that a chain without a registry is unsupported, without proving", async () => {
+    const { getByText } = renderRequest({ age: { gte: 18 }, bind: { chain: "arbitrum" } })
+
+    fireEvent.press(getByText("confirm"))
+
+    await waitFor(() =>
+      expect(mockWsFns.notifyError).toHaveBeenCalledWith("Unsupported chain: arbitrum"),
+    )
+    await waitFor(() => expect(getByText("somethingWentWrong")).toBeTruthy())
+    expect(mockGetBaseSubproofs).not.toHaveBeenCalled()
+    expect(mockGenerateAccessRequestProofs).not.toHaveBeenCalled()
+  })
+})
+
+describe("AccessRequestView Integration - Request approved before the ID scan", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockGenerateAccessRequestProofs.mockImplementation(async (args: any) => ({
+      baseSubproofs: args.baseSubproofs,
+      attemptedCircuits: ["compare_age"],
+      disclosureProofs: [],
+      currentCircuit: "compare_age",
+    }))
+  })
+
+  afterEach(() => {
+    mockWsFns.isDomainVerified = true
+    mockWsFns.domainTrust = undefined
+  })
+
+  const renderApprovedRequest = () =>
+    render(
+      <Wrapper>
+        <AccessRequestView
+          onClose={jest.fn()}
+          credentialsRequest={
+            {
+              domain: "example.com",
+              pubkey: "02abcdef",
+              mode: "fast",
+              service: {
+                name: "Test Service",
+                logo: "https://example.com/logo.png",
+                purpose: "For testing",
+              },
+              query: { age: { gte: 18 } },
+            } as any
+          }
+          passport={PASSPORTS.john}
+          approved
+        />
+      </Wrapper>,
+    )
+
+  it("starts by itself when the website is verified", async () => {
+    renderApprovedRequest()
+
+    await waitFor(() => expect(mockWsFns.notifyAccept).toHaveBeenCalled())
+  })
+
+  it("waits on the approval screen when the website could not be verified", async () => {
+    mockWsFns.isDomainVerified = false
+    mockWsFns.domainTrust = { status: "unverified" }
+
+    const { getByText } = renderApprovedRequest()
+
+    await waitFor(() => expect(getByText("confirm")).toBeTruthy())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    expect(mockWsFns.notifyAccept).not.toHaveBeenCalled()
+
+    fireEvent.press(getByText("confirm"))
+    await waitFor(() => expect(mockWsFns.notifyAccept).toHaveBeenCalled())
+  })
 })

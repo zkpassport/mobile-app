@@ -1,16 +1,14 @@
 // Error overlay component
 import React, { useState, useEffect } from "react"
+import { Text } from "react-native"
+import { Trans } from "react-i18next"
 import { clearProofMemoryCrashData } from "@/lib/errorUtils"
 import { useError } from "@/context/ErrorContext"
 import { ErrorType, ZKPassportError } from "@/types/Error"
 import { AlertModal } from "../AlertModal"
 import { t } from "i18next"
 
-interface ErrorOverlayProps {
-  deviceUUID?: string
-}
-
-export const ErrorOverlay: React.FC<ErrorOverlayProps> = () => {
+export const ErrorOverlay: React.FC = () => {
   const {
     error,
     showErrorOverlay,
@@ -20,23 +18,11 @@ export const ErrorOverlay: React.FC<ErrorOverlayProps> = () => {
     hasRetriedCircuitError,
   } = useError()
 
-  const [reported, setReported] = useState(false)
+  const [wasReportSent, setWasReportSent] = useState(false)
 
-  // Reset reported state when error changes
   useEffect(() => {
-    setReported(false)
+    setWasReportSent(false)
   }, [error])
-
-  // Auto-close modal when report is successfully sent
-  useEffect(() => {
-    if (reported) {
-      const timer = setTimeout(() => {
-        clearError()
-      }, 1000) // Give user time to see "Report Sent" message
-
-      return () => clearTimeout(timer)
-    }
-  }, [reported])
 
   if (!error || !showErrorOverlay) return null
 
@@ -50,21 +36,59 @@ export const ErrorOverlay: React.FC<ErrorOverlayProps> = () => {
     return null
   }
 
-  // For all other errors, show the standard modal
+  // A failed download has nothing to report: the user can fix it
+  if ((error as ZKPassportError)?.errorType === ErrorType.DOWNLOAD_ERROR) {
+    const isNoSpace = (error as ZKPassportError).errorSubType === "no_space"
+    return (
+      <AlertModal
+        visible
+        onClose={clearError}
+        onAccept={clearError}
+        icon={require("@/assets/images/icons/AlertTriangle.png")}
+        iconSize={50}
+        title={isNoSpace ? t("errors.download.noSpaceTitle") : t("eventPage.title.lostConnection")}
+        description={
+          isNoSpace ? (
+            t("errors.download.noSpace")
+          ) : (
+            <Trans
+              i18nKey="eventPage.secondaryText.lostConnection"
+              components={{ bold: <Text style={{ fontWeight: "700" }} /> }}
+            />
+          )
+        }
+        buttonText={t("ok")}
+      />
+    )
+  }
+
   const handleSendReport = async () => {
     if (!currentErrorLog) return
 
-    const success = await sendErrorToAPI(currentErrorLog)
-    if (
-      (typeof error === "string" &&
-        error === "The app quit unexpectedly during the generation of the proofs") ||
-      (error &&
-        error.message &&
-        error.message.includes("The app quit unexpectedly during the generation of the proofs"))
-    ) {
+    const wasSent = await sendErrorToAPI(currentErrorLog)
+
+    if ((error as ZKPassportError)?.errorType === ErrorType.APP_QUIT_UNEXPECTEDLY) {
       await clearProofMemoryCrashData()
     }
-    setReported(success)
+
+    if (wasSent) setWasReportSent(true)
+  }
+
+  // The user closes this one, so they have time to note down the error id.
+  if (wasReportSent) {
+    return (
+      <AlertModal
+        visible
+        onClose={clearError}
+        onAccept={clearError}
+        icon={require("@/assets/images/zkpassport-logo.png")}
+        iconSize={50}
+        title={t("modals.errorReport.title")}
+        description={t("modals.errorReport.description")}
+        errorId={currentErrorLog?.error_id}
+        buttonText={t("modals.errorReport.dismiss")}
+      />
+    )
   }
 
   return (

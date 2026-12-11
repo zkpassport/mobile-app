@@ -8,7 +8,6 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
-import com.google.mlkit.vision.text.TextRecognizerOptionsInterface
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.*
 
@@ -20,7 +19,6 @@ class MLKitOcrEngine(private val context: Context) {
     
     data class RecognizedLine(
         val text: String,
-        val confidence: Float,
         val boundingBox: Rect?
     )
     
@@ -65,37 +63,6 @@ class MLKitOcrEngine(private val context: Context) {
             Log.e(TAG, "Error initializing ML Kit text recognizer", e)
             isInitialized = false
             false
-        }
-    }
-    
-    /**
-     * Synchronous text recognition
-     */
-    fun recognize(bitmap: Bitmap, documentType: String? = null): List<RecognizedLine> {
-        val recognizer = textRecognizer
-        if (recognizer == null || !isInitialized) {
-            Log.w(TAG, "ML Kit text recognizer not initialized")
-            return emptyList()
-        }
-        
-        return try {
-            val inputImage = InputImage.fromBitmap(bitmap, 0)
-            
-            // Perform synchronous text recognition
-            val visionText = runBlocking {
-                withContext(Dispatchers.IO) {
-                    recognizeTextSync(recognizer, inputImage)
-                }
-            }
-            
-            if (visionText != null) {
-                extractMRZLines(visionText)
-            } else {
-                emptyList()
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error during ML Kit recognition", e)
-            emptyList()
         }
     }
     
@@ -183,47 +150,21 @@ class MLKitOcrEngine(private val context: Context) {
                 
                 // Filter out non-MRZ lines (MRZ lines typically contain < and are uppercase)
                 if (text.length >= 10 && containsMRZCharacters(text)) {
-                    // Apply MRZ-specific formatting
-                    text = formatMRZLine(text)
-                    
-                    // ML Kit doesn't provide confidence scores per line, so we estimate based on text quality
-                    val confidence = estimateConfidence(text)
-                    
                     results.add(
                         RecognizedLine(
                             text = text,
-                            confidence = confidence,
                             boundingBox = line.boundingBox
                         )
                     )
                     
-                    debug("ML Kit recognized line: '$text' (confidence: $confidence)")
+                    debug("ML Kit recognized line: '$text'")
                 }
             }
         }
         
         // Sort by vertical position (top to bottom)
         results.sortBy { it.boundingBox?.top ?: 0 }
-        
-        // Find the first line starting with a valid document code
-        val firstDocumentLineIndex = results.indexOfFirst { line ->
-            val firstChar = line.text.trim().firstOrNull()
-            firstChar == 'P' || // Passport
-            firstChar == 'I' || // ID card
-            firstChar == 'C' || // ID card 
-            firstChar == 'A' || // ID card
-            firstChar == 'X'    // Other document type
-        }
-        
-        // If we found a document code line, remove all lines before it
-        val filteredResults = if (firstDocumentLineIndex > 0) {
-            results.subList(firstDocumentLineIndex, results.size)
-        } else {
-            results
-        }
-        
-        debug("ML Kit extracted ${results.size} MRZ candidate lines, filtered to ${filteredResults.size} lines")
-        return filteredResults
+        return results
     }
     
     /**
@@ -247,82 +188,6 @@ class MLKitOcrEngine(private val context: Context) {
             .replace("-", "")    // Remove hyphens except in specific positions
         
         return processed
-    }
-    
-    /**
-     * Format MRZ line to expected length with proper padding
-     */
-    private fun formatMRZLine(text: String): String {
-        // Determine expected line length based on content and current length
-        val expectedLength = when {
-            // TD3 (passport) lines are 44 characters
-            text.startsWith("P") || text.length > 40 -> 44
-            // TD1 (ID card) lines are 30 characters
-            text.startsWith("I") || text.startsWith("C") || 
-            text.startsWith("A") || text.startsWith("X") || 
-            text.length in 25..35 -> 30
-            // If we can't determine, check if it's closer to TD1 or TD3
-            else -> if (text.length <= 35) 30 else 44
-        }
-        
-        return when {
-            text.length > expectedLength -> {
-                // Truncate if too long
-                debug("ML Kit line too long (${text.length}), truncating to $expectedLength")
-                text.take(expectedLength)
-            }
-            text.length < expectedLength -> {
-                // Pad with < characters if too short
-                val padded = text.padEnd(expectedLength, '<')
-                debug("ML Kit line too short (${text.length}), padding to $expectedLength")
-                padded
-            }
-            else -> text
-        }
-    }
-    
-    /**
-     * Estimate confidence based on MRZ character patterns and completeness
-     * ML Kit doesn't provide line-level confidence, so we estimate based on content
-     */
-    private fun estimateConfidence(text: String): Float {
-        var score = 0.3f // Lower base confidence for ML Kit
-        
-        // Check if line appears complete (has proper length)
-        when (text.length) {
-            44 -> score += 0.2f // Perfect TD3 line length
-            30 -> score += 0.2f // Perfect TD1 line length
-            in 40..43 -> score += 0.1f // Nearly complete TD3
-            in 28..29 -> score += 0.1f // Nearly complete TD1
-            else -> score -= 0.1f // Penalty for unusual length
-        }
-        
-        // Increase confidence for MRZ-specific patterns
-        if (text.contains("<<")) score += 0.1f
-        if (text.count { it == '<' } > 2) score += 0.1f
-        if (text.any { it.isDigit() }) score += 0.1f
-        
-        // Document type indicators
-        if (text.startsWith("P")) score += 0.15f // Passport
-        if (text.startsWith("I") || text.startsWith("C") || 
-            text.startsWith("A") || text.startsWith("X")) score += 0.15f // ID card
-        
-        // Check for proper padding at the end
-        if (text.endsWith("<")) score += 0.05f
-        
-        // Penalty if line appears truncated (no padding at all)
-        if (!text.contains('<')) score -= 0.2f
-        
-        // Check character distribution (MRZ should have mix of letters and special chars)
-        val letterCount = text.count { it.isLetter() }
-        val digitCount = text.count { it.isDigit() }
-        val specialCount = text.count { it == '<' }
-        
-        if (letterCount > 0 && (digitCount > 0 || specialCount > 0)) {
-            score += 0.1f // Good character mix
-        }
-        
-        return score.coerceIn(0.1f, 0.85f) // Cap ML Kit confidence lower than Tesseract
     }
     
     /**

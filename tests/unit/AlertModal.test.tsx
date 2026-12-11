@@ -109,6 +109,12 @@ describe("AlertModal", () => {
       expect(queryByText("This is a disclaimer")).toBeNull()
     })
 
+    it("renders the error id when provided", () => {
+      const { getByText } = render(<AlertModal {...defaultProps} errorId="A1B2-C3D4-E5F6" />)
+
+      expect(getByText(/A1B2-C3D4-E5F6/)).toBeTruthy()
+    })
+
     it("renders link when linkText and onLinkPress are provided", () => {
       const { getByText } = render(
         <AlertModal {...defaultProps} linkText="Learn more" onLinkPress={mockOnLinkPress} />,

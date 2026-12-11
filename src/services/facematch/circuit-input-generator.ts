@@ -17,6 +17,9 @@ import {
   parseAttestationClientData,
 } from "./utils"
 import {
+  getAttestationRevocationProofs,
+  getCertificateSerialNumber,
+  type AndroidAttestationCertificate,
   getCurveParams,
   getFacematchCircuitInputs,
   getRSAInfo,
@@ -81,23 +84,33 @@ export const DEFAULT_CIRCUIT_CONFIG = {
   maxIntermediateEcdsaTbsLen: 700, // Maximum intermediate ECDSA TBS length used for padding
   maxIntermediateRsaTbsLen: 1000, // Maximum intermediate RSA TBS length used for padding
   maxCredentialTbsLen: 1000, // Maximum credential TBS length used for padding
-  maxAuthDataLen: 180, // Maximum auth data length used for padding
+  // iOS 27 App Attest auth data carries an extensions block, about 306 bytes; the circuits pad to 384
+  maxAuthDataLen: 384,
   maxDg2HashLen: 64, // Maximum client data length used for padding
   maxClientDataLen: 169, // Maximum DG2 hash length used for padding
   maxAppIdLen: 100, // Maximum app ID length used for padding
 } as const
 
 // Extract circuit inputs for Noir verification
-export async function generateCircuitInputsiOS(
+/** The attestation chain inputs shared by every circuit that verifies an Apple App Attest */
+export interface AppleAttestationInputs {
+  root_key: number[]
+  intermediate_key: number[]
+  intermediate_tbs: number[]
+  intermediate_sig: number[]
+  credential_tbs: number[]
+  credential_sig: number[]
+  auth_data: number[]
+  client_data: number[]
+  client_data_hash: number[]
+  environment: number
+  app_id: number[]
+}
+
+export async function parseAppleAttestationInputs(
   attestationContainer: AttestationContainer,
-  passport: PassportViewModel,
-  query: Query,
-  salts: IntegrityToDisclosureSalts,
-  serviceScope: bigint,
-  serviceSubScope: bigint,
-  timestamp: number,
   config: CircuitInputConfig = DEFAULT_CIRCUIT_CONFIG,
-): Promise<CircuitInputs> {
+): Promise<AppleAttestationInputs> {
   const {
     maxCredentialTbsLen = DEFAULT_CIRCUIT_CONFIG.maxCredentialTbsLen,
     maxAuthDataLen = DEFAULT_CIRCUIT_CONFIG.maxAuthDataLen,
@@ -111,7 +124,6 @@ export async function generateCircuitInputsiOS(
 
   // Apple root public key coordinates
   const root_key = new Uint8Array([...APPLE_AA_ROOT_CA_PUBKEY_X, ...APPLE_AA_ROOT_CA_PUBKEY_Y])
-  // console.log(`  Apple Root Public Key: ${Buffer.from(root_key).toString("hex")}`)
 
   // Get certificates from attestation object
   const [credentialDer, intermediateDer] = attestation.attStmt.x5c
@@ -120,7 +132,6 @@ export async function generateCircuitInputsiOS(
 
   // Get signature from intermediate certificate (signed by root)
   const intermediate_sig = getSignatureBytesFromCertificate(intermediateDer)
-  // console.log(`✓ Got intermediate signature (${intermediate_sig.length} bytes)`)
 
   // Get intermediate certificate TBS
   const intermediate_tbs = zeroPad(getTbsBytes(intermediateDer), 500, "intermediate tbs")
@@ -128,14 +139,12 @@ export async function generateCircuitInputsiOS(
   // Get intermediate certificate public key coordinates (48 bytes each for P-384)
   const [intermediate_key_x, intermediate_key_y] = getPublicKeyCoordinates(intermediateDer)
   const intermediate_key = new Uint8Array([...intermediate_key_x, ...intermediate_key_y])
-  // console.log(`✓ Got intermediate public key (${intermediate_key.length} bytes)`)
 
   // Get credential certificate TBS
   const credential_tbs = zeroPad(getTbsBytes(credentialDer), maxCredentialTbsLen, "credential tbs")
 
   // Get credential certificate signature
   const credential_sig = getSignatureBytesFromCertificate(credentialDer)
-  // console.log(`✓ Got credential signature (${credential_sig.length} bytes)`)
 
   const auth_data = zeroPad(attestation.authData, maxAuthDataLen, "auth data")
   const client_data = zeroPad(clientData, maxClientDataLen, "client_data")
@@ -143,14 +152,40 @@ export async function generateCircuitInputsiOS(
 
   // Get environment from auth data
   const envStr = getEnvironmentFromAuthData(attestation.authData)
-  const env = envStr === "development" ? 0 : 1
-  // console.log(`✓ Got environment from auth data: ${envStr} (${env})`)
+  const environment = envStr === "development" ? 0 : 1
 
   // Get appId from credential certificate
   const appIdStr = getAppIdFromCertificate(attestation.attStmt.x5c[0])
   if (!appIdStr) throw new Error("Failed to extract appId from credential certificate")
   const appIdBytes = new TextEncoder().encode(appIdStr)
   const app_id = zeroPad(appIdBytes, maxAppIdLen, "app_id")
+
+  return {
+    root_key: Array.from(root_key),
+    intermediate_sig: Array.from(intermediate_sig),
+    intermediate_tbs: Array.from(intermediate_tbs),
+    intermediate_key: Array.from(intermediate_key),
+    credential_sig: Array.from(credential_sig),
+    credential_tbs: Array.from(credential_tbs),
+    auth_data: Array.from(auth_data),
+    client_data: Array.from(client_data),
+    client_data_hash: Array.from(client_data_hash),
+    environment,
+    app_id: Array.from(app_id),
+  }
+}
+
+export async function generateCircuitInputsiOS(
+  attestationContainer: AttestationContainer,
+  passport: PassportViewModel,
+  query: Query,
+  salts: IntegrityToDisclosureSalts,
+  serviceScope: bigint,
+  serviceSubScope: bigint,
+  timestamp: number,
+  config: CircuitInputConfig = DEFAULT_CIRCUIT_CONFIG,
+): Promise<CircuitInputs> {
+  const attestationInputs = await parseAppleAttestationInputs(attestationContainer, config)
 
   // Extract facematch mode from client data
   const parsedClientData = parseAttestationClientData(attestationContainer.client_data)
@@ -171,17 +206,7 @@ export async function generateCircuitInputsiOS(
 
   return {
     ...baseInputs,
-    root_key: Array.from(root_key),
-    intermediate_sig: Array.from(intermediate_sig),
-    intermediate_tbs: Array.from(intermediate_tbs),
-    intermediate_key: Array.from(intermediate_key),
-    credential_sig: Array.from(credential_sig),
-    credential_tbs: Array.from(credential_tbs),
-    auth_data: Array.from(auth_data),
-    client_data: Array.from(client_data),
-    client_data_hash: Array.from(client_data_hash),
-    environment: env,
-    app_id: Array.from(app_id),
+    ...attestationInputs,
     facematch_mode,
   }
 }
@@ -298,6 +323,149 @@ export async function getRootCertificate(
   return getCertificateInfo(certificates[certificates.length - 1]!)
 }
 
+/** The attestation certificate serials Google has revoked, the leaves of the revocation tree */
+export async function getRevokedAttestationSerials(): Promise<bigint[]> {
+  // None is published to the attestation revocation registry yet, so the tree is empty
+  return []
+}
+
+/** The serial number of a certificate as the circuits read it from its TBS */
+function getCertificateSerial(der: Uint8Array): bigint {
+  const certificate = AsnParser.parse(der, Certificate)
+  return getCertificateSerialNumber(new Uint8Array(certificate.tbsCertificate.serialNumber))
+}
+
+/** The chain of an Android key attestation, root last as the device returns it */
+function getAndroidAttestationChain(attestationContainer: AttestationContainer) {
+  const attestation = parseAndroidIntegrityAttestation(
+    Buffer.from(attestationContainer.attestation).toString("base64"),
+  )
+  const certificates = attestation.keyAttestation?.certificates.map((der) =>
+    Buffer.from(der, "base64"),
+  )
+  if (!certificates) throw new Error("Missing certificates in attestation")
+  const root = certificates[certificates.length - 1]
+  const credential = certificates[0]
+  // Remove root and credential certificates, and go from the root down to the credential
+  const intermediates = certificates.slice(1, -1).reverse()
+  if (!root) throw new Error("Missing root certificate in attestation")
+  if (!credential) throw new Error("Missing credential certificate in attestation")
+  if (intermediates.length === 0)
+    throw new Error("Missing intermediate certificates in attestation")
+  return { attestation, root, credential, intermediates }
+}
+
+/** The root and intermediate certificates of an Android attestation, as the circuit names them */
+export function describeAndroidAttestationChain(attestationContainer: AttestationContainer): {
+  rootType: "rsa" | "ecdsa"
+  intermediates: AndroidAttestationCertificate[]
+} {
+  const { root, credential, intermediates } = getAndroidAttestationChain(attestationContainer)
+  const infos = intermediates.map((der) => getCertificateInfo(der))
+  const credentialInfo = getCertificateInfo(credential)
+  return {
+    rootType: getPublicKeyCoordinates(root).length === 1 ? "rsa" : "ecdsa",
+    intermediates: infos.map((info, i) => ({
+      type: info.type,
+      bitSize: info.type === "rsa" ? info.key.length * 8 : info.key.length * 4,
+      // The hash an intermediate signs with is in the certificate below it
+      hashAlgorithm: (infos[i + 1] ?? credentialInfo).sigHashAlgorithm,
+    })),
+  }
+}
+
+/**
+ * The inputs every Android attestation circuit takes: the key attestation chain from Google's
+ * root to the credential key, the revocation proofs of its intermediates, the client data the
+ * credential key signed and the Play Integrity verdict over it.
+ */
+export async function parseAndroidAttestationInputs(
+  attestationContainer: AttestationContainer,
+  config: CircuitInputConfig = DEFAULT_CIRCUIT_CONFIG,
+) {
+  const {
+    maxCredentialTbsLen = DEFAULT_CIRCUIT_CONFIG.maxCredentialTbsLen,
+    maxClientDataLen = DEFAULT_CIRCUIT_CONFIG.maxClientDataLen,
+    maxAppIdLen = DEFAULT_CIRCUIT_CONFIG.maxAppIdLen,
+  } = config
+  const { attestation, root, credential, intermediates } =
+    getAndroidAttestationChain(attestationContainer)
+
+  const raw_root_key = getPublicKeyCoordinates(root)
+  const root_key =
+    raw_root_key.length === 1
+      ? raw_root_key[0]
+      : new Uint8Array([...raw_root_key[0]!, ...raw_root_key[1]!])
+  // Only RSA needs redc param
+  const root_key_redc_param =
+    raw_root_key.length === 1 ? redcLimbsFromBytes(Array.from(root_key)) : undefined
+
+  const intermediate_certs: CertificateInfo[] = intermediates.map((der) => getCertificateInfo(der))
+  const { root: revocation_root, proofs: revocationProofs } = await getAttestationRevocationProofs(
+    await getRevokedAttestationSerials(),
+    intermediates.map(getCertificateSerial),
+  )
+
+  const credential_tbs = zeroPad(getTbsBytes(credential), maxCredentialTbsLen, "credential tbs")
+  const [credential_key_x, credential_key_y] = getPublicKeyCoordinates(credential)
+  const credential_key = new Uint8Array([...credential_key_x, ...credential_key_y])
+  const credential_sig = getSignatureBytesFromCertificate(credential)
+
+  const client_data = zeroPad(attestationContainer.client_data, maxClientDataLen, "client_data")
+  const client_data_sig = getSignatureBytes(Buffer.from(attestation.signature!, "base64"))
+
+  const parsedIntegrityToken = JSON.parse(
+    Buffer.from(attestation.integrityToken!, "base64").toString("utf-8"),
+  )
+  const integrity_token = rightPadArrayWithZeros(
+    Array.from(Buffer.from(parsedIntegrityToken.decryptedTokenBase64, "base64")),
+    1024,
+  )
+  const play_integrity_public_key = new Uint8Array([
+    ...GOOGLE_PLAY_INTEGRITY_PUBKEY_X,
+    ...GOOGLE_PLAY_INTEGRITY_PUBKEY_Y,
+  ])
+
+  const app_id = zeroPad(new TextEncoder().encode(attestation.appId), maxAppIdLen, "app_id")
+
+  const faceMatchData = parseAttestationClientData(attestationContainer.client_data).attestationData
+    ?.faceMatch
+  if (!faceMatchData) throw new Error("Failed to extract facematch mode from client data")
+
+  return {
+    root_key: Array.from(root_key),
+    root_key_redc_param,
+    ...Object.assign(
+      {},
+      ...intermediate_certs.map((cert, index) => ({
+        [`intermediate_${index + 1}_sig`]: Array.from(cert.sig),
+        [`intermediate_${index + 1}_tbs`]: Array.from(cert.tbs),
+        [`intermediate_${index + 1}_key`]: Array.from(cert.key),
+        ...(cert.type === "rsa"
+          ? {
+              [`intermediate_${index + 1}_key_redc_param`]: redcLimbsFromBytes(
+                Array.from(cert.key),
+              ),
+            }
+          : {}),
+        [`intermediate_${index + 1}_revocation_proof`]: revocationProofs[index],
+      })),
+    ),
+    revocation_root,
+    credential_key: Array.from(credential_key),
+    credential_sig: Array.from(credential_sig),
+    credential_tbs: Array.from(credential_tbs),
+    client_data: Array.from(client_data),
+    client_data_sig: Array.from(client_data_sig),
+    environment: attestation.environment === "development" ? 0 : 1,
+    app_id: Array.from(app_id),
+    facematch_mode: faceMatchData.mode,
+    integrity_token,
+    integrity_token_signature: parsedIntegrityToken.signature,
+    play_integrity_public_key: Array.from(play_integrity_public_key),
+  }
+}
+
 // Extract circuit inputs for Noir verification
 export async function generateCircuitInputsAndroid(
   attestationContainer: AttestationContainer,
@@ -309,106 +477,6 @@ export async function generateCircuitInputsAndroid(
   timestamp: number,
   config: CircuitInputConfig = DEFAULT_CIRCUIT_CONFIG,
 ): Promise<CircuitInputs> {
-  const {
-    maxCredentialTbsLen = DEFAULT_CIRCUIT_CONFIG.maxCredentialTbsLen,
-    maxClientDataLen = DEFAULT_CIRCUIT_CONFIG.maxClientDataLen,
-    maxAppIdLen = DEFAULT_CIRCUIT_CONFIG.maxAppIdLen,
-  } = config
-
-  // Load attestation object from attestation container
-  const attestation = parseAndroidIntegrityAttestation(
-    Buffer.from(attestationContainer.attestation).toString("base64"),
-  )
-  const clientData = attestationContainer.client_data
-
-  // Get certificates from attestation object
-  const certificates = attestation.keyAttestation?.certificates.map((der) =>
-    Buffer.from(der, "base64"),
-  )
-  // console.log(`✓ Got ${certificates?.length} certificates`)
-
-  // Google root public key coordinates
-  const rootCert = certificates?.[certificates.length - 1]
-  if (!rootCert) throw new Error("Missing root certificate in attestation")
-  const raw_root_key = getPublicKeyCoordinates(rootCert)
-  const root_key =
-    raw_root_key.length === 1
-      ? raw_root_key[0]
-      : new Uint8Array([...raw_root_key[0]!, ...raw_root_key[1]!])
-  // Only RSA needs redc param
-  const root_key_redc_param =
-    raw_root_key.length === 1 ? redcLimbsFromBytes(Array.from(root_key)) : undefined
-  // console.log(`  Google Root Public Key: ${Buffer.from(root_key).toString("hex")}`)
-
-  if (!certificates) throw new Error("Missing certificates in attestation")
-  const credentialDer = certificates[0]
-  // Remove root and credential certificates
-  const intermediatesDer = certificates.slice(1, -1).reverse()
-  // console.log(`✓ Got ${intermediatesDer.length} intermediate certificates`)
-  if (intermediatesDer.length === 0)
-    throw new Error("Missing intermediate certificates in attestation")
-  if (!credentialDer) throw new Error("Missing credential certificate in attestation")
-
-  // Extract metadata from the credential certificate (optional - for debugging)
-  // Uncomment the following to extract and display Android certificate metadata:
-  /*
-  const credentialMetadata = extractAndroidCredentialMetadata(credentialDer)
-  const intermediateCertsSignatureInfo = intermediatesDer.map((cert) =>
-    extractCertificateSignatureInfo(cert),
-  )
-  displayAndroidCertificateMetadata(credentialMetadata, intermediateCertsSignatureInfo)
-  */
-
-  const intermediate_certs: CertificateInfo[] = intermediatesDer.map((der) =>
-    getCertificateInfo(der),
-  )
-
-  // Get credential certificate TBS
-  const credential_tbs = zeroPad(getTbsBytes(credentialDer), maxCredentialTbsLen, "credential tbs")
-  const [credential_key_x, credential_key_y] = getPublicKeyCoordinates(credentialDer)
-  const credential_key = new Uint8Array([...credential_key_x, ...credential_key_y])
-
-  // Get credential certificate signature
-  const credential_sig = getSignatureBytesFromCertificate(credentialDer)
-  // console.log(`✓ Got credential signature (${credential_sig.length} bytes)`)
-
-  const client_data = zeroPad(clientData, maxClientDataLen, "client_data")
-  // const client_data_hash = await packAndHashPoseidon2(clientData)
-
-  const client_data_sig = getSignatureBytes(Buffer.from(attestation.signature!, "base64"))
-  // console.log(`✓ Got client data signature (${client_data_sig.length} bytes)`)
-
-  // console.log(`✓ Got integrity token: ${attestation.integrityToken}`)
-  const parsedIntegrityToken = JSON.parse(
-    Buffer.from(attestation.integrityToken!, "base64").toString("utf-8"),
-  )
-  const integrity_token = rightPadArrayWithZeros(
-    Array.from(Buffer.from(parsedIntegrityToken.decryptedTokenBase64, "base64")),
-    1024,
-  )
-  const integrity_token_signature = parsedIntegrityToken.signature
-  const play_integrity_public_key = new Uint8Array([
-    ...GOOGLE_PLAY_INTEGRITY_PUBKEY_X,
-    ...GOOGLE_PLAY_INTEGRITY_PUBKEY_Y,
-  ])
-  // console.log(`✓ Got integrity token signature: ${integrity_token_signature}`)
-
-  // Get environment from attestation
-  // Find a proper way to get the environment from the attestation
-  const envStr = attestation.environment
-  const env = envStr === "development" ? 0 : 1
-  // console.log(`✓ Got environment from auth data: ${envStr} (${env})`)
-
-  // Get appId from attestation
-  const appIdBytes = new TextEncoder().encode(attestation.appId)
-  const app_id = zeroPad(appIdBytes, maxAppIdLen, "app_id")
-
-  // Extract facematch mode from client data
-  const parsedClientData = parseAttestationClientData(attestationContainer.client_data)
-  const faceMatchData = parsedClientData.attestationData?.faceMatch
-  if (!faceMatchData) throw new Error("Failed to extract facematch mode from client data")
-  const facematch_mode = faceMatchData.mode
-
   const baseInputs = await getFacematchCircuitInputs(
     passport,
     query,
@@ -419,43 +487,10 @@ export async function generateCircuitInputsAndroid(
     timestamp,
     true, // Only the hash of the inputs using the private salt will be passed to the prover
   )
-
   return {
     ...baseInputs,
-    root_key: Array.from(root_key),
-    // Assume RSA for now
-    root_key_redc_param,
-    ...Object.assign(
-      {},
-      ...intermediate_certs.map((cert, index) =>
-        cert.type === "rsa"
-          ? {
-              [`intermediate_${index + 1}_sig`]: Array.from(cert.sig),
-              [`intermediate_${index + 1}_tbs`]: Array.from(cert.tbs),
-              [`intermediate_${index + 1}_key`]: Array.from(cert.key),
-              [`intermediate_${index + 1}_key_redc_param`]: redcLimbsFromBytes(
-                Array.from(cert.key),
-              ),
-            }
-          : {
-              [`intermediate_${index + 1}_sig`]: Array.from(cert.sig),
-              [`intermediate_${index + 1}_tbs`]: Array.from(cert.tbs),
-              [`intermediate_${index + 1}_key`]: Array.from(cert.key),
-            },
-      ),
-    ),
-    credential_key: Array.from(credential_key),
-    credential_sig: Array.from(credential_sig),
-    credential_tbs: Array.from(credential_tbs),
-    client_data: Array.from(client_data),
-    client_data_sig: Array.from(client_data_sig),
-    environment: env,
-    app_id: Array.from(app_id),
-    facematch_mode,
-    integrity_token: integrity_token,
-    integrity_token_signature: integrity_token_signature,
-    play_integrity_public_key: Array.from(play_integrity_public_key),
-  }
+    ...(await parseAndroidAttestationInputs(attestationContainer, config)),
+  } as unknown as CircuitInputs
 }
 
 export async function generateCircuitInputs(

@@ -33,6 +33,7 @@ export interface MRZScanResult {
   isCancelled?: boolean
   isDuplicate?: boolean
   isTimeout?: boolean
+  isManualEntry?: boolean
 }
 
 export type MRZParsedData = {
@@ -67,7 +68,6 @@ export class MrzScanService {
 
   async scan(options?: { documentType?: DocumentType }): Promise<MRZScanResult> {
     let mrz = ""
-    // let confidence = 0
     try {
       if (Platform.OS === "android") {
         const documentType = (() => {
@@ -84,7 +84,6 @@ export class MrzScanService {
           documentType: documentType,
         })
         mrz = result.mrz
-        // confidence = result.confidence
       } else {
         // iOS path - pass documentType to native module
         mrz = await MrzScanner.scan({
@@ -103,8 +102,7 @@ export class MrzScanService {
           countryCode,
         }
       } else {
-        // Create MRZ read error for invalid checksum
-        const mrzError = createMRZReadError(mrz, true, false, documentType, countryCode)
+        const mrzError = createMRZReadError(mrz, false, documentType, countryCode)
         return {
           success: false,
           mrz: mrz,
@@ -114,6 +112,13 @@ export class MrzScanService {
         }
       }
     } catch (error) {
+      // The user chose to type the details in on the camera screen; not an error
+      if ((error as { code?: string })?.code === "MANUAL_ENTRY") {
+        return {
+          success: false,
+          isManualEntry: true,
+        }
+      }
       const errorMessage = error instanceof Error ? error.message : String(error)
       // Check if user cancelled
       if (errorMessage.toLowerCase().includes("cancel")) {
@@ -130,7 +135,7 @@ export class MrzScanService {
         }
       }
       // Report error if error reporting is configured (non-blocking)
-      const mrzError = createMRZReadError(null, false, false)
+      const mrzError = createMRZReadError(null, false)
       if (this.reportError) {
         this.reportError(mrzError)
       }
@@ -199,7 +204,9 @@ export class MrzScanService {
         (formattedMrz.startsWith("I") ||
           formattedMrz.startsWith("A") ||
           formattedMrz.startsWith("X") ||
-          formattedMrz.startsWith("C")) &&
+          formattedMrz.startsWith("C") ||
+          // A driving licence's MRZ, converted from its barcode
+          formattedMrz.startsWith("DL")) &&
         formattedMrz.length === 90
       ) {
         // Sometimes the document number can be shorter than 9 characters,
@@ -267,17 +274,20 @@ export class MrzScanService {
     dateOfBirth: string,
     dateOfExpiry: string,
     documentType: DocumentType,
+    scannedMrz?: string | null,
   ): string => {
+    const scanned = scannedMrz?.replaceAll(/\s/g, "") ?? ""
     if (documentType === DocumentType.PASSPORT) {
+      const scannedPassport = scanned.length === 88 ? scanned : null
       // TD3 format (passport): 2 lines of 44 characters each
       // Line 1: P<ISSname<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
       // Line 2: documentNumber(9)checkDigit(1)nationality(3)dateOfBirth(6)checkDigit(1)sex(1)dateOfExpiry(6)checkDigit(1)personalNumber(14)checkDigit(1)
 
-      const line1 = "P<XXX" + "<".repeat(39) // Placeholder line 1
+      const line1 = scannedPassport?.slice(0, 44) ?? "P<XXX" + "<".repeat(39) // Placeholder line 1
 
       const paddedDocNumber = this.padWithChevrons(documentNumber, 9)
       const docCheckDigit = this.calculateCheckDigit(paddedDocNumber)
-      const nationality = "XXX" // Placeholder nationality
+      const nationality = scannedPassport?.slice(54, 57) ?? "XXX" // Placeholder nationality
       const dobCheckDigit = this.calculateCheckDigit(dateOfBirth)
       const sex = "<" // Placeholder sex
       const expCheckDigit = this.calculateCheckDigit(dateOfExpiry)
@@ -316,8 +326,9 @@ export class MrzScanService {
       // Line 2: dateOfBirth(6)checkDigit(1)sex(1)dateOfExpiry(6)checkDigit(1)nationality(3)optional(11)checkDigit(1)
       // Line 3: names(30)
 
-      const docTypeCode = "I<" // ID card
-      const issuingState = "XXX" // Placeholder issuing state
+      const scannedCard = scanned.length === 90 ? scanned : null
+      const docTypeCode = scannedCard?.slice(0, 2) ?? "I<" // ID card
+      const issuingState = scannedCard?.slice(2, 5) ?? "XXX" // Placeholder issuing state
       const paddedDocNumber = this.padWithChevrons(documentNumber, 9)
       const docCheckDigit = this.calculateCheckDigit(paddedDocNumber)
       const optional1 = "<".repeat(15)
@@ -327,7 +338,7 @@ export class MrzScanService {
       const dobCheckDigit = this.calculateCheckDigit(dateOfBirth)
       const sex = "<" // Placeholder sex
       const expCheckDigit = this.calculateCheckDigit(dateOfExpiry)
-      const nationality = "XXX" // Placeholder nationality
+      const nationality = scannedCard?.slice(45, 48) ?? "XXX" // Placeholder nationality
       const optional2 = "<".repeat(11)
 
       // Calculate line 2 check digit
@@ -345,7 +356,7 @@ export class MrzScanService {
         optional2 +
         line2CheckDigit
 
-      const line3 = "<".repeat(30) // Placeholder names
+      const line3 = scannedCard?.slice(60) ?? "<".repeat(30) // Placeholder names
 
       return line1 + "\n" + line2 + "\n" + line3
     }
@@ -439,7 +450,10 @@ export class MrzScanService {
       } else if (
         (formattedMrz.startsWith("I") ||
           formattedMrz.startsWith("A") ||
-          formattedMrz.startsWith("C")) &&
+          formattedMrz.startsWith("X") ||
+          formattedMrz.startsWith("C") ||
+          // A driving licence's MRZ, converted from its barcode
+          formattedMrz.startsWith("DL")) &&
         formattedMrz.length === 90
       ) {
         // TD1 format (ID card)

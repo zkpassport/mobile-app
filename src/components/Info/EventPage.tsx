@@ -1,17 +1,21 @@
-import React, { useState, useEffect, useMemo, useRef } from "react"
+import React, { useState, useEffect, useMemo, type ReactNode } from "react"
+import Checkmark from "@/assets/images/icons/Checkmark"
 import { View, Text, StyleSheet, Image } from "react-native"
 import { Colors } from "@/constants/Colors"
 import { PrimaryButton } from "@/components/ui/Buttons"
 import { t } from "i18next"
 import { Trans } from "react-i18next"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
+import { Undo2 } from "lucide-react-native"
 
 export enum EventPageType {
   MRZ = "mrz",
   NFC = "nfc",
+  NFC_SUPPORT_UNKNOWN = "nfc-support-unknown",
   NFC_FAILED = "nfc-failed",
   NOT_SUPPORTED = "not-supported",
   NOT_SUPPORTED_INTENT = "not-supported-intent", // this is for when a user wants to scan a QR code, but their selected ID is unsupported
+  NO_ID = "no-id",
   EXPIRED_ID = "expired-id",
   SOMETHING_WRONG = "something-wrong",
   LOST_CONNECTION = "lost-connection",
@@ -21,6 +25,12 @@ export enum EventPageType {
   NOT_SUCCESSFUL = "not-successful",
   CHIP_NOT_DETECTED = "chip-not-detected",
   DOC_NOT_SUPPORTED = "doc-not-supported",
+  // A camera read found a chip we can verify, so the chip is read instead
+  CHIP_FOUND = "chip-found",
+  FACE_MATCH_INTRO = "face-match-intro",
+  FACE_MATCH_FAILED = "face-match-failed",
+  // The service does not accept the way the user's IDs were verified
+  CREDENTIAL_NOT_ACCEPTED = "credential-not-accepted",
 }
 
 type EventConfig = {
@@ -48,6 +58,13 @@ const EVENT_CONTENT: Record<EventPageType, EventConfig> = {
     primaryText: t("continue"),
     autoContinue: true,
   },
+  [EventPageType.NFC_SUPPORT_UNKNOWN]: {
+    title: t("eventPage.title.nfc"),
+    desc1: t("eventPage.description.supportUnknown"),
+    image: require("@/assets/images/ScanSuccess.png"),
+    primaryText: t("continue"),
+    autoContinue: false,
+  },
   [EventPageType.NFC_FAILED]: {
     title: t("eventPage.title.nfcFailed"),
     desc1: t("eventPage.description.nfcFailed"),
@@ -68,6 +85,22 @@ const EVENT_CONTENT: Record<EventPageType, EventConfig> = {
     desc1: t("eventPage.description.notSupportedIntent"),
     image: require("@/assets/images/IDNotSupported.png"),
     primaryText: t("chooseAnotherID"),
+    secondaryText: t("close"),
+    autoContinue: false,
+  },
+  [EventPageType.CREDENTIAL_NOT_ACCEPTED]: {
+    title: t("eventPage.title.credentialNotAccepted"),
+    desc1: t("eventPage.description.credentialNotAccepted"),
+    image: require("@/assets/images/IDNotSupported.png"),
+    primaryText: t("passportView.addID"),
+    secondaryText: t("close"),
+    autoContinue: false,
+  },
+  [EventPageType.NO_ID]: {
+    title: t("home.noID"),
+    desc1: t("home.scanIDFirst"),
+    image: require("@/assets/images/IDNotSupported.png"),
+    primaryText: t("passportView.addID"),
     secondaryText: t("close"),
     autoContinue: false,
   },
@@ -125,8 +158,8 @@ const EVENT_CONTENT: Record<EventPageType, EventConfig> = {
     title: t("eventPage.title.verified"),
     desc1: t("eventPage.description.verified"),
     image: require("@/assets/images/ScanSuccess.png"),
-    primaryText: t("close"),
-    autoContinue: true,
+    primaryText: t("done"),
+    autoContinue: false,
   },
   [EventPageType.NOT_SUCCESSFUL]: {
     title: t("eventPage.title.notSuccessful"),
@@ -152,42 +185,62 @@ const EVENT_CONTENT: Record<EventPageType, EventConfig> = {
     primaryText: t("chooseAnotherID"),
     autoContinue: false,
   },
+  [EventPageType.CHIP_FOUND]: {
+    title: t("eventPage.title.chipFound"),
+    desc1: t("eventPage.description.chipFound"),
+    image: require("@/assets/images/Scan.png"),
+    primaryText: t("scanning.readChip"),
+    autoContinue: false,
+  },
+  [EventPageType.FACE_MATCH_INTRO]: {
+    title: t("facematch.onboarding.title"),
+    desc1: t("facematch.onboarding.description"),
+    image: require("@/assets/images/onboarding/Facematch.png"),
+    primaryText: t("facematch.onboarding.start"),
+    autoContinue: false,
+  },
+  [EventPageType.FACE_MATCH_FAILED]: {
+    title: t("facematch.onboarding.failedTitle"),
+    desc1: t("facematch.attestationErrors.unknown"),
+    image: require("@/assets/images/SomethingWrong.png"),
+    primaryText: t("tryAgain"),
+    secondaryText: t("facematch.onboarding.skip"),
+    autoContinue: false,
+  },
 }
 
 interface EventPageProps {
-  onInit?: () => void
   onContinue: () => void
   onSecondary?: () => void
   stepType: EventPageType
   initialCountdown?: number
   loading?: boolean
   primaryTextOverride?: string
-  disableAutoContinue?: boolean
+  secondaryTextOverride?: string
+  descriptionOverride?: ReactNode
+  /** A step just finished, shown above the title so its page can be skipped */
+  notice?: string
+  /** Where to go next, in a box above the buttons, when that matters more than the button */
+  returnHint?: string
 }
 
 const EventPage: React.FC<EventPageProps> = ({
-  onInit,
   onContinue,
   onSecondary,
   stepType = EventPageType.MRZ,
   initialCountdown = 5,
   loading = false,
   primaryTextOverride,
-  disableAutoContinue = false,
+  secondaryTextOverride,
+  descriptionOverride,
+  notice,
+  returnHint,
 }) => {
   const [seconds, setSeconds] = useState(initialCountdown)
-  const initializing = useRef<boolean>(false)
   const insets = useSafeAreaInsets()
 
   const content = useMemo(() => EVENT_CONTENT[stepType], [stepType])
-  const autoContinue = content.autoContinue && !disableAutoContinue
-
-  useEffect(() => {
-    if (onInit && !initializing.current) {
-      initializing.current = true
-      onInit()
-    }
-  }, [onInit])
+  const autoContinue = content.autoContinue
 
   useEffect(() => {
     if (!autoContinue) return
@@ -202,6 +255,7 @@ const EventPage: React.FC<EventPageProps> = ({
   }, [seconds, autoContinue])
 
   const primaryText = primaryTextOverride ?? content.primaryText
+  const secondaryText = secondaryTextOverride ?? content.secondaryText
   const primaryLabel = autoContinue && seconds > 0 ? `${primaryText} (${seconds}s)` : primaryText
   const handleSecondary = onSecondary ?? onContinue
 
@@ -213,22 +267,37 @@ const EventPage: React.FC<EventPageProps> = ({
             <Image source={content.image} style={styles.icon} resizeMode="contain" />
           </View>
 
+          {notice && (
+            <View style={styles.notice}>
+              <Checkmark width={14} height={14} color="#60BA6C" />
+              <Text style={styles.noticeText}>{notice}</Text>
+            </View>
+          )}
+
           <Text style={styles.title}>{content.title}</Text>
 
-          <Text style={styles.description}>{content.desc1}</Text>
+          <Text style={styles.description}>{descriptionOverride ?? content.desc1}</Text>
 
           {content.desc2 && <Text style={styles.description2}>{content.desc2}</Text>}
         </View>
 
         <View style={styles.bottomSection}>
-          <PrimaryButton text={primaryLabel} onPress={onContinue} primary loading={loading} />
-          {content.secondaryText && (
+          {returnHint && (
+            <View style={styles.returnHint}>
+              <Undo2 size={20} color="#F6D38F" strokeWidth={2.25} />
+              <Text style={styles.returnHintText}>{returnHint}</Text>
+            </View>
+          )}
+          <PrimaryButton
+            text={primaryLabel}
+            onPress={onContinue}
+            primary={!returnHint}
+            borderless={!!returnHint}
+            loading={loading}
+          />
+          {secondaryText && (
             <View style={styles.secondaryButton}>
-              <PrimaryButton
-                text={content.secondaryText}
-                onPress={handleSecondary}
-                primary={false}
-              />
+              <PrimaryButton text={secondaryText} onPress={handleSecondary} primary={false} />
             </View>
           )}
         </View>
@@ -261,6 +330,22 @@ const styles = StyleSheet.create({
     width: 160,
     height: 160,
   },
+  notice: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "center",
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    marginBottom: 16,
+    borderRadius: 16,
+    backgroundColor: "rgba(96, 186, 108, 0.15)",
+  },
+  noticeText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#8FD49A",
+  },
   title: {
     fontSize: 24,
     fontWeight: "600",
@@ -291,6 +376,24 @@ const styles = StyleSheet.create({
   },
   secondaryButton: {
     paddingTop: 24,
+  },
+  returnHint: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 18,
+    paddingHorizontal: 20,
+    marginBottom: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "rgba(246, 211, 143, 0.45)",
+    backgroundColor: "#1A2655",
+  },
+  returnHintText: {
+    flex: 1,
+    fontSize: 17,
+    lineHeight: 24,
+    color: "#FBFBFB",
   },
   bottomSection: {
     width: "100%",

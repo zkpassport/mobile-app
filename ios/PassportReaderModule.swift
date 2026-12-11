@@ -48,9 +48,62 @@ enum PassportValue: Encodable {
 
 @available(iOS 15, *)
 @objc(PassportReaderModule)
-class PassportReaderModule: NSObject{
+class PassportReaderModule: RCTEventEmitter {
+  private var hasListeners = false
+
+  override func supportedEvents() -> [String]! {
+    // The same event Android sends; iOS sends only the gap between sessions
+    return ["PassportReaderEvent"]
+  }
+
+  override func startObserving() { hasListeners = true }
+  override func stopObserving() { hasListeners = false }
+
+  private func emit(_ event: String) {
+    guard hasListeners else { return }
+    sendEvent(withName: "PassportReaderEvent", body: event)
+  }
+
 
   private let passportReader = PassportReader()
+  private var lastPhase = "IDLE"
+
+  private static func phase(for message: NFCViewDisplayMessage) -> String? {
+    switch message {
+    case .requestPresentPassport: return "WAITING_FOR_TAG"
+    case .requestPresentPassportAgain: return "WAITING_FOR_TAG_AGAIN"
+    case .authenticatingWithPassport: return "AUTHENTICATING"
+    case .readingDataGroupProgress(let dataGroup, _): return "READING_\(dataGroup.getName())"
+    case .successfulRead: return "DONE"
+    case .connectionLost: return "CONNECTION_LOST"
+    case .retryingConnection: return "RETRYING_CONNECTION"
+    case .tagReconnected: return "TAG_RECONNECTED"
+    case .continuingScan: return "CONTINUING_SCAN"
+    case .error: return nil
+    }
+  }
+
+  private func failureInfo(_ error: Error?) -> [String: Any] {
+    var info: [String: Any] = ["phase": lastPhase]
+    // The system's NFC code (201: the 60 second session limit), the reads that failed, and how long it ran
+    if let code = passportReader.lastNFCErrorCode { info["nfc_code"] = code }
+    if !passportReader.readFailures.isEmpty {
+      info["read_failures"] = passportReader.readFailures.suffix(8).joined(separator: ",")
+    }
+    if let elapsed = passportReader.sessionElapsedMs { info["elapsed_ms"] = elapsed }
+    guard let error else { return info }
+    if let readerError = error as? PassportReaderError {
+      // Case name only. The values a case carries change from passport to passport.
+      info["error_class"] = Mirror(reflecting: readerError).children.first?.label ?? String(describing: readerError)
+      if case .ResponseError(_, let sw1, let sw2) = readerError {
+        info["status_word"] = String(format: "%02X%02X", sw1, sw2)
+      }
+    } else {
+      let nsError = error as NSError
+      info["error_class"] = "\(nsError.domain)#\(nsError.code)"
+    }
+    return info
+  }
 
   func getMRZKey(passportNumber: String, dateOfBirth: String, dateOfExpiry: String ) -> String {
 
@@ -105,7 +158,15 @@ class PassportReaderModule: NSObject{
         let mrzKey = getMRZKey( passportNumber: passportNumber, dateOfBirth: dateOfBirth, dateOfExpiry: dateOfExpiry)
 
         // Limit the data groups to read to the minimum required for the app to work
-        let passport = try await passportReader.readPassport(mrzKey: mrzKey, tags: [DataGroupId.SOD, DataGroupId.COM, DataGroupId.DG1, DataGroupId.DG2, DataGroupId.DG11, DataGroupId.DG12], isPacePolling: isPacePolling)
+        lastPhase = "SESSION_REQUESTED"
+        // iOS closes its sheet while the reader opens a new session to continue: the app explains the gap
+        passportReader.onContinuingScan = { continuing in
+          self.emit(continuing ? "SCAN_CONTINUING" : "TAG_RECONNECTED")
+        }
+        let passport = try await passportReader.readPassport(mrzKey: mrzKey, tags: [DataGroupId.SOD, DataGroupId.COM, DataGroupId.DG1, DataGroupId.DG2, DataGroupId.DG11, DataGroupId.DG12], isPacePolling: isPacePolling) { [weak self] message in
+          if let phase = Self.phase(for: message) { self?.lastPhase = phase }
+          return nil
+        }
 
         var ret = [String: PassportValue]()
         print("documentType", passport.documentType)
@@ -140,7 +201,7 @@ class PassportReaderModule: NSObject{
         do {
           let dataGroupHashesDict = passport.dataGroupHashes.mapKeys { "\($0)" }
           let dataGroupValuesDict = passport.dataGroupsRead.mapKeys { "\($0)" }
-          let serializableDataGroupHashes = dataGroupHashesDict.mapValues { [UInt8]($0.sodHash.hexadecimal!) }
+          let serializableDataGroupHashes = dataGroupHashesDict.compactMapValues { $0.sodHash.hexadecimal.map { [UInt8]($0) } }
           let serializableDataGroupValues = dataGroupValuesDict.mapValues { [UInt8]($0.data) }
           let dataGroupHashesData = try JSONSerialization.data(withJSONObject: serializableDataGroupHashes, options: [])
           let dataGroupValuesData = try JSONSerialization.data(withJSONObject: serializableDataGroupValues, options: [])
@@ -152,13 +213,19 @@ class PassportReaderModule: NSObject{
             print("Error serializing dataGroupHashes: \(error)")
         }
 
-        let sod = passport.getDataGroup(DataGroupId.SOD) as! SOD
+        guard let sod = passport.getDataGroup(DataGroupId.SOD) as? SOD else {
+          reject("E_PASSPORT_READ", "Could not read the passport's security data (SOD)", nil)
+          return
+        }
 
         ret["sod"] = .bytes(sod.body)
         let stringified = String(data: try JSONEncoder().encode(ret), encoding: .utf8)
 
         resolve(stringified)
       } catch {
+        let rejectScan: (String, String) -> Void = { code, message in
+          reject(code, message, NSError(domain: "PassportReader", code: 0, userInfo: self.failureInfo(error)))
+        }
         // Handle PassportReaderError types first
         if let passportError = error as? PassportReaderError {
           // Check for NFC system failure by examining the error description
@@ -166,46 +233,46 @@ class PassportReaderModule: NSObject{
 
           if errorDesc.contains("NFC system failure") || errorDesc.contains("device restart required") {
             // Critical: NFC system failure - device restart required
-            reject("E_NFC_SYSTEM_FAILURE", errorDesc, error)
+            rejectScan("E_NFC_SYSTEM_FAILURE", errorDesc)
           } else {
             switch passportError {
             case .UserCanceled:
-              reject("E_USER_CANCELED", "User canceled NFC session", error)
+              rejectScan("E_USER_CANCELED", "User canceled NFC session")
             case .NFCNotSupported:
-              reject("E_NFC_NOT_SUPPORTED", "NFC reading not supported on this device", error)
+              rejectScan("E_NFC_NOT_SUPPORTED", "NFC reading not supported on this device")
             case .InvalidMRZKey:
-              reject("E_INVALID_MRZ", "Invalid MRZ key - please check passport details", error)
+              rejectScan("E_INVALID_MRZ", "Invalid MRZ key - please check passport details")
             case .ConnectionError:
-              reject("E_CONNECTION_ERROR", "NFC connection error - try again", error)
+              rejectScan("E_CONNECTION_ERROR", "NFC connection error - try again")
             case .TagNotValid:
-              reject("E_TAG_NOT_VALID", "Invalid NFC tag detected", error)
+              rejectScan("E_TAG_NOT_VALID", "Invalid NFC tag detected")
             case .MoreThanOneTagFound:
-              reject("E_MULTIPLE_TAGS", "Multiple NFC tags detected", error)
+              rejectScan("E_MULTIPLE_TAGS", "Multiple NFC tags detected")
             default:
-              reject("E_PASSPORT_READ", errorDesc, error)
+              rejectScan("E_PASSPORT_READ", errorDesc)
             }
           }
         } else if let nfcError = error as NSError? {
           // Handle raw NFC errors
           switch nfcError.code {
           case 200: // NFCReaderSessionInvalidationErrorUserCanceled
-            reject("E_USER_CANCELED", "User canceled NFC session", error)
+            rejectScan("E_USER_CANCELED", "User canceled NFC session")
           case 201: // NFCReaderSessionInvalidationErrorSessionTimeout
-            reject("E_SESSION_TIMEOUT", "NFC session timed out", error)
+            rejectScan("E_SESSION_TIMEOUT", "NFC session timed out")
           case 203: // NFCReaderSessionInvalidationErrorSystemIsBusy
             // This is also a potential system failure indicator
-            reject("E_NFC_SYSTEM_FAILURE", "NFC system is busy - this may indicate a system-level failure. Please restart your device and try again.", error)
+            rejectScan("E_NFC_SYSTEM_FAILURE", "NFC system is busy - this may indicate a system-level failure. Please restart your device and try again.")
           default:
             // Check for other system failure indicators
             let errorDesc = nfcError.localizedDescription.lowercased()
             if errorDesc.contains("system") || errorDesc.contains("unavailable") || errorDesc.contains("internal") {
-              reject("E_NFC_SYSTEM_FAILURE", "NFC system error - device restart may be required. \(nfcError.localizedDescription)", error)
+              rejectScan("E_NFC_SYSTEM_FAILURE", "NFC system error - device restart may be required. \(nfcError.localizedDescription)")
             } else {
-              reject("E_PASSPORT_READ", error.localizedDescription, error)
+              rejectScan("E_PASSPORT_READ", error.localizedDescription)
             }
           }
         } else {
-          reject("E_PASSPORT_READ", error.localizedDescription, error)
+          rejectScan("E_PASSPORT_READ", error.localizedDescription)
         }
       }
     }
@@ -299,8 +366,39 @@ func serializePublicKey(_ publicKey: SecKey) -> String? {
     ]
   }
 
+  // MARK: App Clip handoff (shared App Group + keychain)
+
+  private func handoffURL(_ name: String) -> URL? {
+    FileManager.default
+      .containerURL(forSecurityApplicationGroupIdentifier: "group.app.zkpassport.zkpassport")?
+      .appendingPathComponent(name)
+  }
+
+  private func handoffContents(_ name: String) -> String? {
+    guard let url = handoffURL(name), let data = try? Data(contentsOf: url) else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  @objc(readClipHandoffRequest:reject:)
+  func readClipHandoffRequest(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    resolve(handoffContents("pending-request.json"))
+  }
+
+  @objc(readClipHandoffPassport:reject:)
+  func readClipHandoffPassport(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    resolve(handoffContents("passport.json"))
+  }
+
+  @objc(clearClipHandoff:reject:)
+  func clearClipHandoff(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    for name in ["pending-request.json", "handoff.json", "passport.json"] {
+      if let url = handoffURL(name) { try? FileManager.default.removeItem(at: url) }
+    }
+    resolve(nil)
+  }
+
   @objc
-  static func requiresMainQueueSetup() -> Bool {
+  override static func requiresMainQueueSetup() -> Bool {
     return true
   }
 }

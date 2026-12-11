@@ -1,0 +1,17 @@
+name: Build & Submit Android (Production)
+
+jobs:
+  build_android:
+    type: build
+    params:
+      platform: android
+      profile: production
+
+  # Submit to Play Store
+  # See: https://docs.expo.dev/eas/workflows/pre-packaged-jobs/#submit
+  submit_android:
+    type: submit
+    needs: [build_android]
+    params:
+      build_id: ${{ needs.build_android.outputs.build_id }}
+      profile: production

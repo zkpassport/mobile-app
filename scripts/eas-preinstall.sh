@@ -5,6 +5,12 @@
 
 set -e
 
+# Normalize the pbxproj objectVersion (Xcode 26 writes 70, which the CocoaPods
+# xcodeproj gem 1.27 can't read). MUST happen here in pre-install because EAS
+# runs `pod install` BEFORE the post-install hook. Runs before anything else so
+# pod install always sees a readable project. Safe/idempotent.
+node scripts/normalize-object-version.mjs || true
+
 # Install rustup (Rust toolchain manager)
 echo "Installing rust..."
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
@@ -56,10 +62,10 @@ if [[ "${EAS_BUILD_PLATFORM:-}" == "ios" ]]; then
   export PATH="${CMAKE_INSTALL_DIR}/bin:$PATH"
   set-env PATH "$PATH"
   cmake --version
+  # Build static-libcrypto OpenSSL.xcframework for PassportReader
+  ./scripts/build-openssl-ios.sh
   # Build facematch for iOS
   ./scripts/build-facematch-ios.sh
-  # Setup OpenCV for iOS
-  ./scripts/setup-opencv-mobile.sh
   # Build dg2-crop for iOS
   ./scripts/build-dg2-crop-ios.sh
 
@@ -79,16 +85,4 @@ elif [[ "${EAS_BUILD_PLATFORM:-}" == "android" ]]; then
   ./scripts/build-facematch-android.sh
   # Build dg2-crop for Android
   ./scripts/build-dg2-crop-android.sh
-fi
-
-# Download SRS file
-./scripts/download-srs.sh
-
-# Download facematch models
-./scripts/download-facematch-models.sh
-
-# Setup Play Asset Delivery structure for Android
-if [[ "${EAS_BUILD_PLATFORM:-}" == "android" ]]; then
-  echo "Setting up Play Asset Delivery for Android..."
-  ./scripts/setup-play-asset-delivery.sh
 fi

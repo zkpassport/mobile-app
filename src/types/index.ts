@@ -1,4 +1,4 @@
-import { CriteriaItem } from "@/components/AccessRequest"
+import { RequestedItems } from "@/lib/requestedItems"
 import { QRCodeData } from "@zkpassport/utils"
 
 export type SavedPassport = {
@@ -17,7 +17,9 @@ export type HistoryItemMetadata = {
   idType: string
   timestamp: string
   name: string
-  accessItems: CriteriaItem[]
+  requestedItems?: RequestedItems
+  // Entries saved before the requested info redesign.
+  accessItems?: { question: string; passed: boolean }[]
 }
 
 export type HistoryItem = {
@@ -80,6 +82,8 @@ export type PassportReaderEvent =
   | "TAG_RECONNECTED_1"
   | "TAG_RECONNECTED_2"
   | "TAG_RECONNECTED_3"
+  // iOS: the system sheet closed partway and a new one is opening to continue the read
+  | "SCAN_CONTINUING"
   | "WRONG_TAG_RETAG"
 
 export type OuterCircuitInputs = {
@@ -90,7 +94,8 @@ export type OuterCircuitInputs = {
   service_subscope: string
   param_commitments: string[]
   scoped_nullifier: string
-  csc_to_dsc_proof: {
+  /** The chip proofs, absent from a Tier 2 (camera-read) outer circuit's inputs */
+  csc_to_dsc_proof?: {
     vkey: string[]
     proof: string[]
     public_inputs: string[]
@@ -98,7 +103,7 @@ export type OuterCircuitInputs = {
     tree_hash_path: string[]
     tree_index: string
   }
-  dsc_to_id_data_proof: {
+  dsc_to_id_data_proof?: {
     vkey: string[]
     proof: string[]
     public_inputs: string[]
@@ -106,7 +111,7 @@ export type OuterCircuitInputs = {
     tree_hash_path: string[]
     tree_index: string
   }
-  integrity_check_proof: {
+  integrity_check_proof?: {
     vkey: string[]
     proof: string[]
     public_inputs: string[]
@@ -122,20 +127,31 @@ export type OuterCircuitInputs = {
     tree_hash_path: string[]
     tree_index: string
   }[]
+  /** The attested ID proof, in place of the chip proofs, in a Tier 2 outer circuit's inputs */
+  attested_id_proof?: {
+    vkey: string[]
+    proof: string[]
+    public_inputs: string[]
+    key_hash: string
+    tree_hash_path: string[]
+    tree_index: string
+  }
 }
 
 export type Commitments = {
   vkeys: {
-    csc_to_dsc_proof: string
-    dsc_to_id_data_proof: string
-    integrity_check_proof: string
+    csc_to_dsc_proof?: string
+    dsc_to_id_data_proof?: string
+    integrity_check_proof?: string
+    attested_id_proof?: string
     disclosure_proofs: string[]
   }
   publicInputs:
     | {
-        csc_to_dsc_proof: string[]
-        dsc_to_id_data_proof: string[]
-        integrity_check_proof: string[]
+        csc_to_dsc_proof?: string[]
+        dsc_to_id_data_proof?: string[]
+        integrity_check_proof?: string[]
+        attested_id_proof?: string[]
         disclosure_proofs: string[][]
       }
     | string[]

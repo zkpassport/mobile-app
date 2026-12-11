@@ -114,12 +114,12 @@ brew install android-platform-tools
 chmod +x ~/android-tools/bundletool.jar
 ```
 
-## Ready to Test!
+## Ready to Measure!
 
 Once bundletool is installed, run:
 
 ```bash
-./scripts/test-asset-delivery.sh
+./scripts/measure-android-size.sh
 ```
 
-This will build your app with asset packs and install it to your connected device for testing.
+This builds the release bundle and prints the download size Google Play would deliver.

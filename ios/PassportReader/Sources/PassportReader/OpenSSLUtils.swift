@@ -473,7 +473,7 @@ public class OpenSSLUtils {
                 var didFix = false
                 for (idx, rec) in intRecords.enumerated() {
                     // Only process if the first byte is a 0
-                    if rec.value[0] != 0 {
+                    if rec.value.first != 0 {
                         continue
                     }
 

@@ -18,11 +18,18 @@ public class Log {
     private static let df = DateFormatter()
     private static var dfInit = false
 
+    // Verbose and debug lines are compiled only into Debug builds, so a Release build prints
+    // none of them at any log level. This keeps their text out of the App Clip, which is close
+    // to Apple's size limit.
     public class func verbose( _ msg : @autoclosure () -> String ) {
+        #if DEBUG
         log( .verbose, msg )
+        #endif
     }
     public class func debug( _ msg : @autoclosure () -> String ) {
+        #if DEBUG
         log( .debug, msg )
+        #endif
     }
     public class func info( _ msg : @autoclosure () -> String ) {
         log( .info, msg )

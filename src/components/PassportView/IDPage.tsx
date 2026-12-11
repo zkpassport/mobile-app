@@ -19,8 +19,7 @@ import { PassportViewModel } from "@zkpassport/utils"
 import { useSettings } from "@/context/SettingsContext"
 import { AlertModal } from "../Modals/AlertModal"
 import * as ScreenCapture from "expo-screen-capture"
-import { useFocusEffect } from "@react-navigation/native"
-import { useRouter } from "expo-router"
+import { useFocusEffect, useRouter } from "expo-router"
 import Animated, { useSharedValue, useAnimatedScrollHandler } from "react-native-reanimated"
 import { ActionButton } from "../ui/Buttons/ActionButton"
 import { SettingsIcon } from "@/assets/images/icons/SettingsIcon"
@@ -29,6 +28,7 @@ import { useTranslation } from "react-i18next"
 import { MrzScanService } from "@/services/MrzScanService"
 import { Plus } from "@/assets/images/icons/Plus"
 import { getPassportUniqueId } from "@/lib"
+import { isChiplessPassport } from "@/lib/chiplessPassport"
 
 interface HomeProps {
   ids?: PassportViewModel[]
@@ -46,13 +46,13 @@ export default function Home({
 }: HomeProps) {
   const { t } = useTranslation()
   const router = useRouter()
-  const { settings, updateSettings, checkUnsupportedId, getPassportIdFromNumber } = useSettings()
+  const { settings, updateSettings, checkUnsupportedId } = useSettings()
 
   // Initialize currentCardIndex to the active passport's index
   const initialIndex = settings.activePassport ? passportIds.indexOf(settings.activePassport) : 0
   const [currentCardIndex, setCurrentCardIndex] = useState(initialIndex >= 0 ? initialIndex : 0)
   const [showScreenshotWarning, setShowScreenshotWarning] = useState(false)
-  const screenshotTimeoutRef = useRef<number | null>(null)
+  const screenshotTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Handle Android hardware back only while this screen is focused
   useFocusEffect(
@@ -242,7 +242,6 @@ export default function Home({
       if (index < currentPassportIds.length && currentPassportIds[index]) {
         const passportId = currentPassportIds[index]
         if (settingsRef.current.activePassport !== passportId) {
-          console.log("IDPage: Updating activePassport to", passportId)
           updateSettingsRef.current({ activePassport: passportId })
         }
       }
@@ -316,17 +315,16 @@ export default function Home({
           maxToRenderPerBatch={ids.length + 1}
           onViewableItemsChanged={onViewableItemsChanged}
           viewabilityConfig={viewabilityConfig}
-          keyExtractor={(item, index) =>
-            item ? `${item.passportNumber}-${item.passportExpiry}` : `add-${index}`
-          }
+          // A passport read by chip and again by camera share a number, not an id
+          keyExtractor={(item, index) => (item ? getPassportUniqueId(item) : `add-${index}`)}
           renderItem={({ item, index }) => {
             if (!item) {
               // Add ID Card - use same animation as PassportView
               return <AnimatedAddIdCard scrollX={scrollX} index={index} onPress={onAddID} />
             }
 
-            const passportId = getPassportIdFromNumber(item.passportNumber)
-            const isUnsupported = passportId ? checkUnsupportedId(passportId) : false
+            const passportId = passportIds[index] ?? getPassportUniqueId(item)
+            const isUnsupported = checkUnsupportedId(passportId)
             const mrzService = MrzScanService.getInstance()
             const isExpired = mrzService.isExpired(item.mrz)
             return (
@@ -334,6 +332,7 @@ export default function Home({
                 passport={item}
                 showDetails={!settings.hideIDDetails}
                 isUnsupported={isUnsupported}
+                isChipless={isChiplessPassport(item)}
                 isExpired={isExpired}
                 scrollX={scrollX}
                 index={index}

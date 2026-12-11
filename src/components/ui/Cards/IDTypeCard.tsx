@@ -6,13 +6,26 @@ interface IDTypeCardProps {
   title: string
   description: string
   icon: React.ReactNode
+  badge?: React.ReactNode
+  /** A short label in the card's top right corner, such as "Recommended" */
+  tag?: string
   onPress: () => void
 }
 
-export const IDTypeCard: React.FC<IDTypeCardProps> = ({ title, description, icon, onPress }) => {
+export const IDTypeCard: React.FC<IDTypeCardProps> = ({
+  title,
+  description,
+  icon,
+  badge,
+  tag,
+  onPress,
+}) => {
   return (
     <TouchableOpacity style={styles.card} onPress={onPress}>
-      <View style={styles.iconCircle}>{icon}</View>
+      <View style={styles.iconCircle}>
+        {icon}
+        {badge && <View style={styles.badge}>{badge}</View>}
+      </View>
       <View style={styles.content}>
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.description}>{description}</Text>
@@ -20,6 +33,7 @@ export const IDTypeCard: React.FC<IDTypeCardProps> = ({ title, description, icon
       <View style={styles.chevronContainer}>
         <Ionicons name="chevron-forward" size={24} color="#F2DBAE" />
       </View>
+      {tag && <Text style={styles.tag}>{tag}</Text>}
     </TouchableOpacity>
   )
 }
@@ -44,8 +58,30 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginTop: 8,
   },
+  badge: {
+    position: "absolute",
+    right: -6,
+    bottom: -4,
+    borderRadius: 2,
+    borderWidth: 1,
+    borderColor: "#2A3771",
+    overflow: "hidden",
+  },
   content: {
     flex: 1,
+  },
+  tag: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    fontSize: 11,
+    fontWeight: "500",
+    color: "#E7E7E7",
+    backgroundColor: "rgba(255, 255, 255, 0.1)",
+    borderRadius: 4,
+    overflow: "hidden",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
   },
   title: {
     fontSize: 20,

@@ -57,7 +57,7 @@ describe("Timer Integration Tests", () => {
       }
 
       // Create error with timing
-      const error = createMRZReadError(null, false, false, "passport", undefined, timing)
+      const error = createMRZReadError(null, false, "passport", undefined, timing)
 
       expect(error.context.operation_timing).toBe(timing)
       expect(error.errorSubType).toBe(MRZReadErrorSubType.SCAN_FAILED)

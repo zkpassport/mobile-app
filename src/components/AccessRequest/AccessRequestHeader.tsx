@@ -3,7 +3,6 @@ import { View, Text, Image, StyleSheet, Animated } from "react-native"
 import Checkmark from "@/assets/images/icons/Checkmark"
 import { CloseButton, BackButton } from "@/components/ui/Buttons"
 import { useTranslation } from "react-i18next"
-import { InformationCircleIcon } from "@/assets/images/icons/InformationCircleIcon"
 import { AlertTriangleIcon } from "lucide-react-native"
 
 interface AccessRequestHeaderProps {
@@ -15,6 +14,8 @@ interface AccessRequestHeaderProps {
   onBack: () => void
   backButton?: boolean
   purpose?: string
+  untrustedOrigin?: string
+  isUnverifiedDomain?: boolean
 }
 
 export const AccessRequestHeader: React.FC<AccessRequestHeaderProps> = ({
@@ -26,6 +27,8 @@ export const AccessRequestHeader: React.FC<AccessRequestHeaderProps> = ({
   onBack,
   backButton = false,
   purpose,
+  untrustedOrigin,
+  isUnverifiedDomain = false,
 }) => {
   const { t } = useTranslation()
   const opacity = useRef(new Animated.Value(0)).current
@@ -46,58 +49,73 @@ export const AccessRequestHeader: React.FC<AccessRequestHeaderProps> = ({
       useNativeDriver: true,
     }).start()
   }, [isDevMode])
+
+  const showDomain = websiteDomain !== "" && websiteDomain !== websiteName
+
   return (
     <View style={styles.container}>
-      {/* Back Button */}
-      {backButton ? (
+      {backButton && (
         <View style={styles.backButtonContainer}>
           <BackButton onPress={onBack} />
         </View>
-      ) : (
-        <CloseButton onPress={onBack} style={styles.closeButton} />
       )}
 
-      {/* Website Info */}
-      <View style={styles.websiteInfo}>
-        {/* Logo */}
-        {websiteLogo && (
-          <View style={styles.logoContainer}>
+      <View style={styles.identityRow}>
+        {websiteLogo ? (
+          <View style={styles.logoFrame}>
             <Image source={{ uri: websiteLogo }} style={styles.logo} resizeMode="contain" />
           </View>
-        )}
+        ) : null}
 
-        {/* Website Name */}
-        <Text style={styles.websiteName}>{websiteName}</Text>
-
-        {/* Website Domain */}
-        <View style={styles.websiteDomainContainer}>
-          <Text style={styles.websiteDomain}>{websiteDomain}</Text>
+        <View style={styles.identity}>
+          <Text style={styles.websiteName} numberOfLines={1}>
+            {websiteName}
+          </Text>
+          {showDomain && (
+            <Text style={styles.websiteDomain} numberOfLines={1}>
+              {websiteDomain}
+            </Text>
+          )}
         </View>
 
-        {/* Trusted domain Badge */}
-        <Animated.View style={[styles.trustedBadgeText, { opacity }]}>
+        {!backButton && <CloseButton onPress={onBack} style={styles.closeButton} />}
+      </View>
+
+      {untrustedOrigin ? (
+        <View style={styles.badge}>
+          <AlertTriangleIcon width={12} height={12} color="#E6657E" />
+          <Text style={styles.untrustedText}>
+            {t("AccessRequestHeader.untrustedOrigin", {
+              origin: untrustedOrigin,
+              domain: websiteDomain,
+            })}
+          </Text>
+        </View>
+      ) : isUnverifiedDomain ? (
+        <View style={styles.badge}>
+          <AlertTriangleIcon width={12} height={12} color="#E6657E" />
+          <Text style={styles.untrustedText}>{t("AccessRequestHeader.unverifiedDomain")}</Text>
+        </View>
+      ) : (
+        <Animated.View style={[styles.badge, { opacity }]}>
           <Checkmark width={12} height={12} color="#F5D69B" />
           <Text style={styles.trustedText}>{t("AccessRequestHeader.trustedDomain")}</Text>
         </Animated.View>
+      )}
 
-        {isDevMode && (
-          <Animated.View style={[styles.devModeBadgeText, { opacity: devModeOpacity }]}>
-            <AlertTriangleIcon width={12} height={12} color="#E6657E" />
-            <Text style={styles.devModeText}>{t("AccessRequestHeader.devMode")}</Text>
-          </Animated.View>
-        )}
+      {isDevMode && (
+        <Animated.View style={[styles.badge, { opacity: devModeOpacity }]}>
+          <AlertTriangleIcon width={12} height={12} color="#F5D69B" />
+          <Text style={styles.devModeText}>{t("AccessRequestHeader.devMode")}</Text>
+        </Animated.View>
+      )}
 
-        {/* Purpose */}
-        {purpose && (
-          <View style={styles.purposeContainer}>
-            <View style={styles.purposeLabelContainer}>
-              <InformationCircleIcon width={15} height={15} color="#C7CDEA" />
-              <Text style={styles.purposeLabel}>{t("verificationPurpose")}</Text>
-            </View>
-            <Text style={styles.purposeValue}>{purpose}</Text>
-          </View>
-        )}
-      </View>
+      {purpose && (
+        <View style={styles.purposeBlock}>
+          <Text style={styles.purposeLabel}>{t("purpose")}</Text>
+          <Text style={styles.purpose}>{purpose}</Text>
+        </View>
+      )}
     </View>
   )
 }
@@ -109,56 +127,58 @@ const styles = StyleSheet.create({
     marginLeft: -16,
     alignSelf: "flex-start",
   },
-  closeButton: {
-    paddingVertical: 16,
-    marginRight: 4,
-    alignSelf: "flex-end",
-  },
-  websiteInfo: {
+  identityRow: {
+    flexDirection: "row",
     alignItems: "center",
+    gap: 12,
+    paddingTop: 12,
   },
-  logoContainer: {
-    width: 64,
-    height: 64,
+  logoFrame: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: "#F4F5FA",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 16,
+    overflow: "hidden",
   },
   logo: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 32,
+    height: 32,
+  },
+  identity: {
+    flex: 1,
+    minWidth: 0,
   },
   websiteName: {
-    fontSize: 24,
-    lineHeight: 28,
+    fontSize: 18,
+    lineHeight: 24,
     fontWeight: "600",
     color: "#FFFFFF",
-    // fontFamily: "Inter",
-    marginBottom: 8,
-  },
-  websiteDomainContainer: {
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 8,
-    backgroundColor: "rgba(251, 251, 251, 0.10)",
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    marginBottom: 8,
   },
   websiteDomain: {
-    fontSize: 14,
-    fontWeight: "400",
-    color: "#E7E7E7",
-    textAlign: "center",
+    fontSize: 13,
     lineHeight: 18,
+    fontWeight: "400",
+    color: "#AEB4D6",
   },
-  devModeBadgeText: {
-    alignItems: "center",
+  closeButton: {
+    padding: 8,
+    marginRight: -8,
+  },
+  badge: {
     flexDirection: "row",
+    alignItems: "center",
     gap: 4,
+    marginTop: 10,
   },
   devModeText: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: "#F5D69B",
+  },
+  untrustedText: {
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: "500",
     color: "#E6657E",
@@ -166,37 +186,25 @@ const styles = StyleSheet.create({
   trustedText: {
     fontSize: 12,
     fontWeight: "500",
-    color: "#ffffff",
-    // fontFamily: "Inter",
+    color: "#FFFFFF",
     lineHeight: 12,
   },
-  trustedBadgeText: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 4,
-  },
-  purposeContainer: {
-    width: "100%",
-    borderRadius: 8,
-    backgroundColor: "#202D6A",
-    padding: 12,
-    marginTop: 24,
-    gap: 4,
+  purposeBlock: {
+    marginTop: 14,
   },
   purposeLabel: {
-    fontSize: 12,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: "600",
+    letterSpacing: 1,
+    textTransform: "uppercase",
+    color: "#8E96C2",
+    marginBottom: 2,
+  },
+  purpose: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: "500",
     color: "#C7CDEA",
-  },
-  purposeLabelContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  purposeValue: {
-    fontSize: 14,
-    fontWeight: "400",
-    color: "#E7E7E7",
-    lineHeight: 24,
   },
 })

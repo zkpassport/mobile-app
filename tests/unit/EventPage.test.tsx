@@ -23,6 +23,22 @@ describe("EventPage", () => {
     jest.useRealTimers()
   })
 
+  describe("Return hint", () => {
+    it("puts where to go next above a quieter button", () => {
+      const { getByText } = render(
+        <EventPage
+          onContinue={mockOnContinue}
+          stepType={EventPageType.VERIFIED}
+          returnHint={t("returnToWebsite")}
+        />,
+      )
+
+      expect(getByText(t("returnToWebsite"))).toBeTruthy()
+      fireEvent.press(getByText(t("done")))
+      expect(mockOnContinue).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe("Rendering - Basic Content", () => {
     it("renders MRZ success content correctly", () => {
       const { getByText } = render(

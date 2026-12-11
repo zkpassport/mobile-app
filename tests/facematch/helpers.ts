@@ -1,9 +1,6 @@
 import {
-  AttestationData,
-  AttestationType,
   FaceMatchService as FaceMatch,
   FaceMatchMode,
-  GeoLocationAttestation,
   ZKPassportAppAttest,
   type CosineScore,
   type Faceprint,
@@ -90,26 +87,6 @@ export async function createSampleAttestationClientData(): Promise<ZKPassportApp
     cosineAvgSimilarity: 87321021 as CosineScore, // 0.87321021 * 1e8
     cosineThreshold: 75000000 as CosineScore, // 0.75 * 1e8
     mode: FaceMatchMode.regular,
-  })
-}
-
-/**
- * Creates a sample geo location attestation client data for testing
- */
-export function createSampleGeoAttestation(): ZKPassportAppAttest {
-  const geoData = new GeoLocationAttestation({
-    latMicroDegrees: 40748817, // 40.748817° (Empire State Building)
-    lonMicroDegrees: -73985428, // -73.985428°
-    accuracyMm: 5000, // 5 meters
-    timestamp: new Date(),
-  })
-  return new ZKPassportAppAttest({
-    version: 1,
-    appVersion: "1.4.2",
-    attestationType: AttestationType.geoLocation,
-    attestationData: new AttestationData({
-      geoLocation: geoData,
-    }),
   })
 }
 

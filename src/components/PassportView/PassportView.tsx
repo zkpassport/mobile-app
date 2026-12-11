@@ -26,6 +26,8 @@ interface PassportViewProps {
   showDetails?: boolean
   countryCode?: string
   isUnsupported?: boolean
+  /** Read by camera, so it can't be used for proofs yet */
+  isChipless?: boolean
   isExpired?: boolean
   scrollX?: SharedValue<number>
   index?: number
@@ -35,6 +37,7 @@ export const PassportView: React.FC<PassportViewProps> = ({
   passport,
   showDetails = false,
   isUnsupported = false,
+  isChipless = false,
   isExpired = false,
   scrollX,
   index = 0,
@@ -96,7 +99,7 @@ export const PassportView: React.FC<PassportViewProps> = ({
       <View style={[styles.cardWrapper, (isUnsupported || isExpired) && styles.cardWrapperError]}>
         {/* ID Card */}
         <ImageBackground
-          source={require("@/assets/images/IDCard/ID_card.png")}
+          source={require("@/assets/images/IDCard/ID_card.webp")}
           style={styles.idCard}
           imageStyle={styles.idCardImage}
           resizeMode="cover"
@@ -105,7 +108,9 @@ export const PassportView: React.FC<PassportViewProps> = ({
           <View style={styles.cardHeader}>
             <View style={styles.cardHeaderLeft}>
               {documentType === "passport" && <PassportIcon width={24} height={24} />}
-              {documentType === "id_card" && <IDCardIcon width={24} height={24} />}
+              {(documentType === "id_card" || documentType === "driving_license") && (
+                <IDCardIcon width={24} height={24} />
+              )}
               {documentType === "residence_permit" && (
                 <ResidencePermitIcon width={24} height={24} />
               )}
@@ -114,6 +119,8 @@ export const PassportView: React.FC<PassportViewProps> = ({
                 {documentType === "id_card" && t("passportView.documentType.idCard")}
                 {documentType === "residence_permit" &&
                   t("passportView.documentType.residencePermit")}
+                {documentType === "driving_license" &&
+                  t("passportView.documentType.drivingLicense")}
               </Text>
             </View>
 
@@ -140,7 +147,9 @@ export const PassportView: React.FC<PassportViewProps> = ({
                 )}
               <View style={styles.genuineBadge}>
                 <Checkmark width={12} height={12} color="#60BA6C" />
-                <Text style={styles.genuineText}>{t("passportView.idIsGenuine")}</Text>
+                <Text style={styles.genuineText}>
+                  {t(isChipless ? "passportView.verifiedByCamera" : "passportView.idIsGenuine")}
+                </Text>
               </View>
             </View>
 
@@ -179,7 +188,7 @@ export const PassportView: React.FC<PassportViewProps> = ({
             </View>
           </View>
         </ImageBackground>
-        {isUnsupported && !isExpired && (
+        {isUnsupported && !isChipless && !isExpired && (
           <View style={styles.unsupportedMessageContainer}>
             <RedAlert />
             <Text style={styles.unsupportedMessageText}>

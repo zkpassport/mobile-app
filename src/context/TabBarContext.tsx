@@ -1,22 +1,24 @@
-import React, { createContext, useContext, type ReactNode } from "react"
-import { View, StyleSheet, Dimensions, Platform } from "react-native"
+import React, { createContext, useContext, useEffect, type ReactNode } from "react"
+import { View, StyleSheet, Dimensions } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import * as Haptics from "expo-haptics"
 import { router, usePathname, useLocalSearchParams } from "expo-router"
 
 import { TabBG } from "@/assets/images/TabBG"
+import { refreshCoverage } from "@/lib/documentCoverage"
+import { loadFeatures } from "@/lib/features"
 import { QRCode } from "@/assets/images/icons/QRCode"
 import { PassportIcon } from "@/assets/images/icons/PassportIcon"
 import { HistoryIcon } from "@/assets/images/icons/HistoryIcon"
-import { useSettings } from "@/context/SettingsContext"
 import { useQRScanner } from "@/context/QRScannerContext"
 import { useTabBarVisibility } from "@/context/TabBarVisibilityContext"
 import { ScanButton } from "@/components/ui/Buttons/ScanButton"
 import { RegularTab } from "@/components/ui/Buttons/RegularTab"
-import { getPassportUniqueId } from "@/lib"
+import { useUnsupportedIdRecheck } from "@/hooks/useUnsupportedIdRecheck"
 
 const SCREEN_WIDTH = Dimensions.get("window").width
 const TAB_BAR_HEIGHT = 167
+const TAB_BAR_COLOR = "#1B2967"
 
 type TabRoute = "index" | "history"
 
@@ -60,7 +62,6 @@ function getActiveTab(
 function TabBarComponent() {
   const pathname = usePathname()
   const params = useLocalSearchParams()
-  const { currentPassport, checkUnsupportedId } = useSettings()
   const { openScanner } = useQRScanner()
   const { isHidden } = useTabBarVisibility()
   const insets = useSafeAreaInsets()
@@ -90,45 +91,29 @@ function TabBarComponent() {
     }
   }
 
-  const handleScanPress = async () => {
-    if (currentPassport) {
-      const id = getPassportUniqueId(currentPassport)
-      if (id && checkUnsupportedId(id)) {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-        router.push("/unsupported-intent")
-        return
-      }
-    }
-    await openScanner()
-  }
-
   return (
-    <View style={[styles.tabBarContainer, { paddingBottom: insets.bottom }]}>
-      <View style={styles.svgBackground}>
-        <TabBG width={SCREEN_WIDTH} height={TAB_BAR_HEIGHT} color="#1B2967" />
+    <View style={styles.tabBarContainer}>
+      {/* The notch background and the buttons share one bottom edge, so they stay aligned */}
+      <View>
+        <View style={styles.svgBackground}>
+          <TabBG width={SCREEN_WIDTH} height={TAB_BAR_HEIGHT} color={TAB_BAR_COLOR} />
+        </View>
+        <View style={styles.tabBar}>
+          {TABS.map((tab) =>
+            tab.isMiddle ? (
+              <ScanButton key={tab.key} tab={tab} onPress={openScanner} />
+            ) : (
+              <RegularTab
+                key={tab.key}
+                tab={tab}
+                isActive={activeTab === tab.key}
+                onPress={() => handleTabPress(tab.key as TabRoute)}
+              />
+            ),
+          )}
+        </View>
       </View>
-
-      <View
-        style={[
-          styles.tabBar,
-          {
-            paddingBottom: Platform.OS === "ios" ? -80 : 0,
-          },
-        ]}
-      >
-        {TABS.map((tab) =>
-          tab.isMiddle ? (
-            <ScanButton key={tab.key} tab={tab} onPress={handleScanPress} />
-          ) : (
-            <RegularTab
-              key={tab.key}
-              tab={tab}
-              isActive={activeTab === tab.key}
-              onPress={() => handleTabPress(tab.key as TabRoute)}
-            />
-          ),
-        )}
-      </View>
+      <View style={[styles.systemNavigationBarFill, { height: insets.bottom }]} />
     </View>
   )
 }
@@ -138,6 +123,12 @@ interface TabBarProviderProps {
 }
 
 export function TabBarProvider({ children }: TabBarProviderProps) {
+  useUnsupportedIdRecheck()
+  useEffect(() => {
+    refreshCoverage()
+    // The feature flags: loaded now so neither adding an ID nor a request waits on them
+    loadFeatures()
+  }, [])
   const value: TabBarContextValue = {}
 
   return (
@@ -174,5 +165,8 @@ const styles = StyleSheet.create({
   tabBar: {
     flexDirection: "row",
     backgroundColor: "transparent",
+  },
+  systemNavigationBarFill: {
+    backgroundColor: TAB_BAR_COLOR,
   },
 })

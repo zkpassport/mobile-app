@@ -297,5 +297,12 @@ describe("PassportInfo", () => {
       expect(getByTextMary(t("passportView.idIsGenuine"))).toBeDefined()
       expect(getByTextJane(t("passportView.idIsGenuine"))).toBeDefined()
     })
+
+    it("says verified by camera, not genuine, for an ID read by camera", () => {
+      const { getByText, queryByText } = render(<PassportView {...defaultProps} isChipless />)
+
+      expect(getByText(t("passportView.verifiedByCamera"))).toBeDefined()
+      expect(queryByText(t("passportView.idIsGenuine"))).toBeNull()
+    })
   })
 })

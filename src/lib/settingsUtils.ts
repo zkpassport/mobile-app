@@ -141,7 +141,8 @@ export const convertToPassportViewModel = (passportData: any): PassportViewModel
 
   // Apply conversions
   const passport = convertBytesToBinary(passportData) as PassportViewModel
-  passport.sod = SOD.fromDER(passport.sod.bytes)
+  // A passport read by camera is stored without a SOD
+  if (passport.sod?.bytes) passport.sod = SOD.fromDER(passport.sod.bytes)
 
   // Patch for old ID with badly formatted MRZ
   passport.mrz = passport.mrz.replaceAll(" ", "").replaceAll("\n", "")

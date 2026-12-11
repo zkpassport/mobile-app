@@ -20,6 +20,8 @@ jest.mock("@zkpassport/utils", () => ({
   }),
 }))
 
+const ORIGIN = "https://example.com"
+
 describe("BridgeRequestStorage", () => {
   let storage: StorageService
   let bridgeRequestStorage: BridgeRequestStorage
@@ -80,7 +82,7 @@ describe("BridgeRequestStorage", () => {
     })
   })
 
-  describe("findKeyPairByPubkey", () => {
+  describe("findSession", () => {
     beforeEach(async () => {
       const mockRequests: BridgeRequestData[] = [
         {
@@ -90,6 +92,7 @@ describe("BridgeRequestStorage", () => {
             privateKey: "ddeeff",
           },
           domain: "example.com",
+          origin: "https://example.com",
         },
         {
           pubkey: "pubkey2",
@@ -98,6 +101,7 @@ describe("BridgeRequestStorage", () => {
             privateKey: "445566",
           },
           domain: "test.com",
+          origin: "https://test.com",
         },
         {
           pubkey: "pubkey1",
@@ -106,6 +110,15 @@ describe("BridgeRequestStorage", () => {
             privateKey: "aabbcc",
           },
           domain: "different.com",
+          origin: "https://different.com",
+        },
+        {
+          pubkey: "pubkey3",
+          keyPair: {
+            publicKey: "aabbcc",
+            privateKey: "ddeeff",
+          },
+          domain: "old.com",
         },
       ]
       ;(storage.getItem as jest.Mock).mockResolvedValue(JSON.stringify(mockRequests))
@@ -113,45 +126,49 @@ describe("BridgeRequestStorage", () => {
     })
 
     it("should find keypair by pubkey and domain", () => {
-      const result = bridgeRequestStorage.findKeyPairByPubkey("pubkey1", "example.com")
+      const result = bridgeRequestStorage.findSession("pubkey1", "example.com")
 
       expect(result).toBeDefined()
-      expect(result?.publicKey).toBeInstanceOf(Uint8Array)
-      expect(result?.privateKey).toBeInstanceOf(Uint8Array)
+      expect(result?.keyPair.publicKey).toBeInstanceOf(Uint8Array)
+      expect(result?.keyPair.privateKey).toBeInstanceOf(Uint8Array)
     })
 
     it("should return undefined when pubkey is not found", () => {
-      const result = bridgeRequestStorage.findKeyPairByPubkey("nonexistent", "example.com")
+      const result = bridgeRequestStorage.findSession("nonexistent", "example.com")
 
       expect(result).toBeUndefined()
     })
 
     it("should return undefined when domain does not match", () => {
-      const result = bridgeRequestStorage.findKeyPairByPubkey("pubkey1", "wrong.com")
+      const result = bridgeRequestStorage.findSession("pubkey1", "wrong.com")
 
       expect(result).toBeUndefined()
     })
 
     it("should distinguish between same pubkey with different domains", () => {
-      const result1 = bridgeRequestStorage.findKeyPairByPubkey("pubkey1", "example.com")
-      const result2 = bridgeRequestStorage.findKeyPairByPubkey("pubkey1", "different.com")
+      const result1 = bridgeRequestStorage.findSession("pubkey1", "example.com")
+      const result2 = bridgeRequestStorage.findSession("pubkey1", "different.com")
 
       expect(result1).toBeDefined()
       expect(result2).toBeDefined()
       // They should have different keypairs
-      expect(result1?.publicKey).not.toEqual(result2?.publicKey)
+      expect(result1?.keyPair.publicKey).not.toEqual(result2?.keyPair.publicKey)
     })
 
     it("should convert hex strings to Uint8Array correctly", () => {
-      const result = bridgeRequestStorage.findKeyPairByPubkey("pubkey1", "example.com")
+      const result = bridgeRequestStorage.findSession("pubkey1", "example.com")
 
       expect(result).toBeDefined()
-      expect(result?.publicKey).toEqual(new Uint8Array([0xaa, 0xbb, 0xcc]))
-      expect(result?.privateKey).toEqual(new Uint8Array([0xdd, 0xee, 0xff]))
+      expect(result?.keyPair.publicKey).toEqual(new Uint8Array([0xaa, 0xbb, 0xcc]))
+      expect(result?.keyPair.privateKey).toEqual(new Uint8Array([0xdd, 0xee, 0xff]))
+    })
+
+    it("should not return a session stored without an origin", () => {
+      expect(bridgeRequestStorage.findSession("pubkey3", "old.com")).toBeUndefined()
     })
   })
 
-  describe("storeBridgeKeyPair", () => {
+  describe("storeSession", () => {
     let mockBridge: BridgeInterface
 
     beforeEach(() => {
@@ -164,7 +181,7 @@ describe("BridgeRequestStorage", () => {
     })
 
     it("should store a new bridge keypair", async () => {
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey1", "example.com")
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "example.com", ORIGIN)
 
       expect(mockBridge.getKeyPair).toHaveBeenCalled()
       expect(storage.setItem).toHaveBeenCalled()
@@ -176,12 +193,13 @@ describe("BridgeRequestStorage", () => {
           privateKey: "445566",
         },
         domain: "example.com",
+        origin: ORIGIN,
       })
     })
 
     it("should update existing request with same pubkey and domain", async () => {
       // Add first request
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey1", "example.com")
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "example.com", ORIGIN)
 
       // Update with new keypair for same pubkey and domain
       const mockBridge2 = {
@@ -191,7 +209,7 @@ describe("BridgeRequestStorage", () => {
         })),
       } as any
 
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge2, "pubkey1", "example.com")
+      await bridgeRequestStorage.storeSession(mockBridge2, "pubkey1", "example.com", ORIGIN)
 
       expect(bridgeRequestStorage["requests"]).toHaveLength(1)
       expect(bridgeRequestStorage["requests"][0].keyPair.publicKey).toBe("aabbcc")
@@ -200,7 +218,7 @@ describe("BridgeRequestStorage", () => {
     it("should maintain FIFO queue and remove oldest when exceeding max", async () => {
       // Store 6 requests (max is 5)
       for (let i = 0; i < 6; i++) {
-        await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, `pubkey${i}`, "example.com")
+        await bridgeRequestStorage.storeSession(mockBridge, `pubkey${i}`, "example.com", ORIGIN)
       }
 
       expect(bridgeRequestStorage["requests"]).toHaveLength(5)
@@ -211,12 +229,12 @@ describe("BridgeRequestStorage", () => {
 
     it("should move updated request to end of queue", async () => {
       // Add 3 requests
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey1", "example.com")
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey2", "example.com")
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey3", "example.com")
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "example.com", ORIGIN)
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey2", "example.com", ORIGIN)
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey3", "example.com", ORIGIN)
 
       // Update the first one
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey1", "example.com")
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "example.com", ORIGIN)
 
       expect(bridgeRequestStorage["requests"]).toHaveLength(3)
       // pubkey1 should now be at the end
@@ -225,8 +243,8 @@ describe("BridgeRequestStorage", () => {
     })
 
     it("should allow same pubkey with different domains", async () => {
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey1", "example.com")
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey1", "test.com")
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "example.com", ORIGIN)
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "test.com", "https://test.com")
 
       expect(bridgeRequestStorage["requests"]).toHaveLength(2)
       expect(bridgeRequestStorage["requests"][0].domain).toBe("example.com")
@@ -234,12 +252,44 @@ describe("BridgeRequestStorage", () => {
     })
 
     it("should persist to storage after adding request", async () => {
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey1", "example.com")
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "example.com", ORIGIN)
 
       expect(storage.setItem).toHaveBeenCalledWith(
         "@zkpassport:bridge_requests",
         expect.any(String),
       )
+    })
+
+    it("should keep the origin so the session can be resumed", async () => {
+      await bridgeRequestStorage.storeSession(
+        mockBridge,
+        "pubkey1",
+        "example.com",
+        "https://popup.example.com",
+      )
+
+      expect(bridgeRequestStorage.findSession("pubkey1", "example.com")?.origin).toBe(
+        "https://popup.example.com",
+      )
+    })
+  })
+
+  describe("remove", () => {
+    it("should remove only the matching session", async () => {
+      const mockBridge = {
+        getKeyPair: jest.fn(() => ({
+          publicKey: new Uint8Array([0x11, 0x22, 0x33]),
+          privateKey: new Uint8Array([0x44, 0x55, 0x66]),
+        })),
+      } as any
+
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "example.com", ORIGIN)
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "test.com", "https://test.com")
+
+      await bridgeRequestStorage.remove("pubkey1", "example.com")
+
+      expect(bridgeRequestStorage.findSession("pubkey1", "example.com")).toBeUndefined()
+      expect(bridgeRequestStorage.findSession("pubkey1", "test.com")).toBeDefined()
     })
   })
 
@@ -253,8 +303,8 @@ describe("BridgeRequestStorage", () => {
         })),
       } as any
 
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey1", "example.com")
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey2", "example.com")
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "example.com", ORIGIN)
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey2", "example.com", ORIGIN)
 
       expect(bridgeRequestStorage["requests"]).toHaveLength(2)
 
@@ -286,15 +336,15 @@ describe("BridgeRequestStorage", () => {
         })),
       } as any
 
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey1", "example.com")
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "example.com", ORIGIN)
 
       // Find it
-      const found = bridgeRequestStorage.findKeyPairByPubkey("pubkey1", "example.com")
+      const found = bridgeRequestStorage.findSession("pubkey1", "example.com")
       expect(found).toBeDefined()
 
       // Clear
       await bridgeRequestStorage.clear()
-      const notFound = bridgeRequestStorage.findKeyPairByPubkey("pubkey1", "example.com")
+      const notFound = bridgeRequestStorage.findSession("pubkey1", "example.com")
       expect(notFound).toBeUndefined()
     })
 
@@ -307,7 +357,7 @@ describe("BridgeRequestStorage", () => {
         })),
       } as any
 
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey1", "example.com")
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey1", "example.com", ORIGIN)
 
       // Capture what was saved
       const savedData = (storage.setItem as jest.Mock).mock.calls[0][1]
@@ -318,9 +368,9 @@ describe("BridgeRequestStorage", () => {
       await newBridgeRequestStorage.load()
 
       // Should be able to find the same request
-      const found = newBridgeRequestStorage.findKeyPairByPubkey("pubkey1", "example.com")
+      const found = newBridgeRequestStorage.findSession("pubkey1", "example.com")
       expect(found).toBeDefined()
-      expect(found?.publicKey).toEqual(new Uint8Array([0x11, 0x22, 0x33]))
+      expect(found?.keyPair.publicKey).toEqual(new Uint8Array([0x11, 0x22, 0x33]))
     })
 
     it("should handle max requests limit correctly across multiple operations", async () => {
@@ -333,22 +383,22 @@ describe("BridgeRequestStorage", () => {
 
       // Add 5 requests (at max)
       for (let i = 0; i < 5; i++) {
-        await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, `pubkey${i}`, "example.com")
+        await bridgeRequestStorage.storeSession(mockBridge, `pubkey${i}`, "example.com", ORIGIN)
       }
 
       // All should be findable
       for (let i = 0; i < 5; i++) {
-        expect(bridgeRequestStorage.findKeyPairByPubkey(`pubkey${i}`, "example.com")).toBeDefined()
+        expect(bridgeRequestStorage.findSession(`pubkey${i}`, "example.com")).toBeDefined()
       }
 
       // Add 6th request
-      await bridgeRequestStorage.storeBridgeKeyPair(mockBridge, "pubkey5", "example.com")
+      await bridgeRequestStorage.storeSession(mockBridge, "pubkey5", "example.com", ORIGIN)
 
       // First one should be gone
-      expect(bridgeRequestStorage.findKeyPairByPubkey("pubkey0", "example.com")).toBeUndefined()
+      expect(bridgeRequestStorage.findSession("pubkey0", "example.com")).toBeUndefined()
       // Rest should exist
       for (let i = 1; i <= 5; i++) {
-        expect(bridgeRequestStorage.findKeyPairByPubkey(`pubkey${i}`, "example.com")).toBeDefined()
+        expect(bridgeRequestStorage.findSession(`pubkey${i}`, "example.com")).toBeDefined()
       }
     })
   })

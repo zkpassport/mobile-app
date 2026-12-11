@@ -1,3 +1,7 @@
+import {
+  parseAllowedVerificationMethodsParam,
+  parseDocumentTriageParams,
+} from "@/lib/verificationMethodPolicy"
 import React, { useState, useEffect, useRef } from "react"
 import {
   StyleSheet,
@@ -18,7 +22,9 @@ import type { QRCodeData, Query, Service } from "@zkpassport/utils"
 import { NullifierType } from "@zkpassport/utils"
 import { useTranslation } from "react-i18next"
 import { checkCameraPermission } from "@/lib/permissions"
+import { decodeBase64Json } from "@/lib/base64Json"
 import { checkVersions, handleIncorrectSDKVersion, VersionCheck } from "@/lib"
+import { REQUEST_LINK_PATHS } from "@/lib/requestLink"
 import { reportActivity } from "@/services/ActivityReportingService"
 import { ErrorType } from "@/types/Error"
 import { Cross, X } from "lucide-react-native"
@@ -38,6 +44,13 @@ const { width } = Dimensions.get("window")
 const SCAN_AREA_SIZE = width * 0.7
 const SCAN_LINE_WIDTH = SCAN_AREA_SIZE * 0.15
 const SCAN_LINE_PADDING = 15 // Padding from the corners
+
+const REQUEST_LINK_HOSTS = ["zkpassport.app", "zkpassport.id", "verify.zkpassport.id"]
+
+const isRequestLink = (link: string) =>
+  REQUEST_LINK_HOSTS.some((host) =>
+    REQUEST_LINK_PATHS.some((path) => link.startsWith(`https://${host}${path}`)),
+  )
 
 const QRCodeScannerView: React.FC<QRCodeScannerViewProps> = ({ onScan, onCancel }) => {
   const { t } = useTranslation()
@@ -167,10 +180,7 @@ const QRCodeScannerView: React.FC<QRCodeScannerViewProps> = ({ onScan, onCancel 
   }, [scanned, scanError])
 
   const handleBarCodeScanned = async (barCodeScanningResult: BarcodeScanningResult) => {
-    if (
-      barCodeScanningResult.data.startsWith("https://zkpassport.app/r") ||
-      barCodeScanningResult.data.startsWith("https://zkpassport.id/r")
-    ) {
+    if (isRequestLink(barCodeScanningResult.data)) {
       if (qrCodeReadRef.current) {
         return
       }
@@ -183,13 +193,11 @@ const QRCodeScannerView: React.FC<QRCodeScannerViewProps> = ({ onScan, onCancel 
       // Extract the query parameters from the URL
       const url = new URL(barCodeScanningResult.data)
       const queryParams = url.searchParams
-      const queryBase64 = queryParams.get("c")
-      const query: Query | null = queryBase64 ? JSON.parse(atob(queryBase64)) : null
+      const query = decodeBase64Json<Query>(queryParams.get("c"))
       const topic = queryParams.get("t")
       const pubkey = queryParams.get("p")
       const domain = queryParams.get("d")
-      const serviceBase64 = queryParams.get("s")
-      const service: Service | null = serviceBase64 ? JSON.parse(atob(serviceBase64)) : null
+      const service = decodeBase64Json<Service>(queryParams.get("s"))
       const mode = queryParams.get("m") || "fast"
       const sdkVersion = queryParams.get("v")
       const timestamp = queryParams.get("dt")
@@ -198,6 +206,8 @@ const QRCodeScannerView: React.FC<QRCodeScannerViewProps> = ({ onScan, onCancel 
       const uniqueIdentifierType: NullifierType | null =
         nt != null ? (Number(nt) as NullifierType) : null
       const oprfKeyId = queryParams.get("oprf_k")
+      const allowedVerificationMethods = parseAllowedVerificationMethodsParam(queryParams.get("ac"))
+      const triage = parseDocumentTriageParams(queryParams)
       if (sdkVersion) {
         // This check is awaited so that it does not continue to the next step
         const check: VersionCheck = {
@@ -213,6 +223,7 @@ const QRCodeScannerView: React.FC<QRCodeScannerViewProps> = ({ onScan, onCancel 
               requestId: pubkey,
               domain,
               scope: service?.scope,
+              policyId: service?.policyId,
               devMode,
               status: "failed",
               errorCode: ErrorType.SDK_VERSION_NOT_SUPPORTED,
@@ -242,6 +253,8 @@ const QRCodeScannerView: React.FC<QRCodeScannerViewProps> = ({ onScan, onCancel 
           uniqueIdentifierType,
           oprfKeyId,
           returnDeepLink: null, // not required in scan mode
+          allowedVerificationMethods,
+          ...triage,
         })
       }, 500)
     } else {

@@ -5,13 +5,22 @@ import { StorageProvider } from "@/context/StorageContext"
 import { SettingsProvider, useSettings } from "@/context/SettingsContext"
 import { StorageService } from "@/services/StorageService"
 import { PASSPORTS } from "@/assets/mock-data/passport"
+import { getPassportUniqueId } from "@/lib"
+import { createMockPassport } from "@zkpassport/utils/mock-passports"
 import { bytesToHex } from "@noble/hashes/utils.js"
 import { sha256 } from "@noble/hashes/sha2.js"
 import { BaseProofService } from "@/services/ProofService"
 import { MissingCscaError, UnsupportedPassportError } from "@/types/Error"
-import { CriteriaItem } from "@/components/AccessRequest/VerificationCriteriaList"
+import { IdSupport } from "@/types/DocumentInfo"
+import type { RegistryClient } from "@zkpassport/registry"
 import { QRCodeData, Query } from "@zkpassport/utils"
 import { ProofModeEnum } from "@/types/ProofService"
+import { emptyRequestedItems } from "@/lib/requestedItems"
+import { deleteFromSecureStorage, getValueFromSecureStorage } from "@/lib/settingsUtils"
+import * as FileSystem from "expo-file-system/legacy"
+
+// A stand-in registry client, since the proof services that would use it are mocked
+const registryClient = {} as RegistryClient
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -168,6 +177,7 @@ jest.mock("@/services/TimingService", () => ({
 
 jest.mock("@/lib", () => ({
   needsLowMemoryProver: jest.fn().mockReturnValue(false),
+  setCameraReadIdKey: jest.fn(),
   getPassportExpiryDate: jest.fn().mockReturnValue("2030-01-01"),
   getVersion: jest.fn().mockReturnValue("1.0.0"),
   checkRAMAndWarnUser: jest.fn().mockImplementation(async () => ({ proceed: true })),
@@ -182,8 +192,8 @@ jest.mock("@/lib", () => ({
   sendAnonymousMetadata: jest.fn().mockResolvedValue(undefined),
   isMeetingMinVersion: jest.fn().mockReturnValue(true),
   getPassportUniqueId: jest.fn().mockImplementation((passport: any) => {
-    const { sha256 } = require("@noble/hashes/sha256")
-    const { bytesToHex } = require("@noble/hashes/utils")
+    const { sha256 } = require("@noble/hashes/sha2.js")
+    const { bytesToHex } = require("@noble/hashes/utils.js")
     return bytesToHex(sha256(passport.sod.signerInfo.signature.toUInt8Array()))
   }),
 }))
@@ -303,7 +313,7 @@ describe("SettingsProvider", () => {
               countryCode: "USA",
               idType: "PASSPORT",
               name: "John Doe",
-              accessItems: [] as CriteriaItem[],
+              requestedItems: emptyRequestedItems(),
             },
             request: {
               query: {} as Query,
@@ -346,7 +356,7 @@ describe("SettingsProvider", () => {
     await storage.setItem("some-other-key", "should-remain")
 
     // Reset settings
-    await act(() => current().resetSettings())
+    await act(() => current().resetSettings(["test-passport-1", "test-passport-2"]))
 
     // Verify all settings are back to defaults except UUID, and added id before
     expect(current().settings).toEqual({
@@ -589,6 +599,65 @@ describe("SettingsProvider", () => {
     })
   })
 
+  describe("saved IDs that can no longer be opened", () => {
+    const secureStoreError = (code: string) => Object.assign(new Error("Failed"), { code })
+    const listSavedId = () =>
+      storage.setItem("settings", JSON.stringify({ passports: [{ id: "1" }] }))
+
+    afterEach(() => {
+      jest.mocked(getValueFromSecureStorage).mockResolvedValue("0x" + "1234567890".repeat(7))
+      jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({ exists: false } as any)
+      jest.mocked(FileSystem.readAsStringAsync).mockResolvedValue("")
+    })
+
+    const expectDeletedForAFreshStart = async (
+      current: Awaited<ReturnType<typeof useSettingsHook>>,
+    ) => {
+      await waitFor(() => expect(current().savedIdsUnreadable).toBe(true))
+      // Once deleted, the master key is created again
+      jest.mocked(getValueFromSecureStorage).mockResolvedValue(null)
+
+      await act(() => current().deleteUnreadableIds())
+
+      expect(deleteFromSecureStorage).toHaveBeenCalledWith("zkpassport_master_key")
+      expect(current().savedIdsUnreadable).toBe(false)
+      expect(current().failedToLoadPassport).toBe(false)
+      expect(JSON.parse((await storage.getItem("settings"))!).passports).toEqual([])
+    }
+
+    it("can be deleted when the ID file no longer decrypts", async () => {
+      jest
+        .mocked(getValueFromSecureStorage)
+        .mockImplementation(async (key) =>
+          key === "zkpassport_master_key" ? "ab".repeat(64) : null,
+        )
+      jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({ exists: true } as any)
+      jest.mocked(FileSystem.readAsStringAsync).mockResolvedValue("A".repeat(80))
+      await listSavedId()
+
+      await expectDeletedForAFreshStart(await useSettingsHook())
+    })
+
+    it("can be deleted when the master key no longer decrypts", async () => {
+      jest.mocked(getValueFromSecureStorage).mockRejectedValue(secureStoreError("ERR_DECRYPT"))
+      await listSavedId()
+
+      await expectDeletedForAFreshStart(await useSettingsHook())
+    })
+
+    it("are not offered for deletion when the fingerprint check is cancelled", async () => {
+      jest
+        .mocked(getValueFromSecureStorage)
+        .mockRejectedValue(secureStoreError("ERR_AUTHENTICATION"))
+      await listSavedId()
+
+      const current = await useSettingsHook()
+
+      await waitFor(() => expect(current().failedToLoadPassport).toBe(true))
+      expect(current().savedIdsUnreadable).toBe(false)
+    })
+  })
+
   it("should properly save a passport", async () => {
     const current = await useSettingsHook()
 
@@ -612,6 +681,75 @@ describe("SettingsProvider", () => {
       expect(parsedStoredSettings?.passports).toEqual([{ id: expectedId }])
       expect(parsedStoredSettings?.activePassport).toBe(expectedId)
     })
+  })
+
+  it("keeps an ID saved in the same handler that then deletes the one it replaces", async () => {
+    const current = await useSettingsHook()
+    const replacedId = bytesToHex(sha256(PASSPORTS.john.sod.signerInfo.signature.toUInt8Array()))
+    await act(async () => {
+      await current().savePassport(PASSPORTS.john)
+    })
+    await waitFor(() => expect(current().settings.passports).toEqual([{ id: replacedId }]))
+
+    // As a chip read replacing a camera read does: one handler, so one render's settings
+    const { savePassport, deletePassport } = current()
+    const replacement = createMockPassport({ firstName: "Erika" })
+    await act(async () => {
+      await savePassport(replacement)
+      await deletePassport(replacedId)
+    })
+
+    await waitFor(async () => {
+      const stored = JSON.parse((await storage.getItem("settings"))!)
+      expect(stored.passports).toHaveLength(1)
+      expect(stored.passports[0].id).not.toBe(replacedId)
+      expect(stored.activePassport).toBe(stored.passports[0].id)
+    })
+  })
+
+  it("switches dev mode off by deleting every ZKR passport and keeping the others", async () => {
+    // Mock passports are told apart by their issuing state, which this file's mock fixes to US
+    const { getIssuingCountryCode } = jest.requireMock("@/lib/credentials")
+    getIssuingCountryCode.mockImplementation(
+      jest.requireActual("@/lib/credentials").getIssuingCountryCode,
+    )
+
+    try {
+      const current = await useSettingsHook()
+      // A ZKR passport that isn't one of today's mocks, as an older release could have saved
+      const olderMock = createMockPassport({ firstName: "Mary", signature: "ecdsa-p384-sha384" })
+      const erika = createMockPassport({
+        firstName: "Erika",
+        middleName: "",
+        lastName: "Mustermann",
+      })
+      const french = { ...erika, mrz: erika.mrz.replace("P<ZKR", "P<FRA") }
+
+      await act(async () => {
+        await current().saveMockPassports()
+      })
+      await act(async () => {
+        await current().savePassport(olderMock)
+      })
+      await act(async () => {
+        await current().savePassport(french)
+      })
+      await waitFor(() => {
+        expect(current().settings.passports).toHaveLength(9)
+        expect(current().isDevModeEnabled).toBe(true)
+      })
+
+      await act(async () => {
+        await current().toggleDevMode()
+      })
+
+      await waitFor(() => {
+        expect(current().settings.passports).toEqual([{ id: getPassportUniqueId(french) }])
+        expect(current().isDevModeEnabled).toBe(false)
+      })
+    } finally {
+      getIssuingCountryCode.mockReturnValue("US")
+    }
   })
 
   it("should call getBaseSubproofs and generate base subproofs successfully", async () => {
@@ -688,6 +826,7 @@ describe("SettingsProvider", () => {
       baseSubproofs = await current().getBaseSubproofs(
         current().settings.activePassport!,
         mockPassport as any,
+        registryClient,
       )
     })
     // Debug: log the result to understand what's happening
@@ -708,6 +847,36 @@ describe("SettingsProvider", () => {
       expect(subproof.vkeyHash).toBe("test-vkey-hash")
       expect(subproof.version).toBe("1.0.0")
     })
+  })
+
+  it("makes the base subproofs once when two callers ask at the same time", async () => {
+    const current = await useSettingsHook()
+
+    const CircuitMatcher = require("@/lib/circuit-matcher")
+    CircuitMatcher.checkManifestVersion = jest
+      .fn()
+      .mockResolvedValue({ circuitManifest: { version: "1.0.0" }, circuitVersion: "1.0.0" })
+    CircuitMatcher.checkDuplicateProofs = jest.fn(
+      async (_version: string, storedSettings: any, id: string) =>
+        storedSettings.baseSubproofs?.[id] ?? [],
+    )
+
+    await act(async () => {
+      await current().updateSettings({
+        activePassport: "test-passport-id",
+        passports: [{ id: "test-passport-id" }],
+        memoryTooLow: false,
+      })
+    })
+
+    await act(async () => {
+      await Promise.all([
+        current().getBaseSubproofs("test-passport-id", PASSPORTS.john as any, registryClient),
+        current().getBaseSubproofs("test-passport-id", PASSPORTS.john as any, registryClient),
+      ])
+    })
+
+    expect(mockBaseProofService.generateBaseSubproofs).toHaveBeenCalledTimes(1)
   })
 
   describe("display modals", () => {
@@ -744,7 +913,7 @@ describe("SettingsProvider", () => {
         // Trigger getBaseSubproofs
         await act(async () => {
           try {
-            await current().getBaseSubproofs(expectedId, PASSPORTS.john)
+            await current().getBaseSubproofs(expectedId, PASSPORTS.john, registryClient)
           } catch {}
         })
 
@@ -766,15 +935,39 @@ describe("SettingsProvider", () => {
         // Trigger getBaseSubproofs explicitly to simulate uncached path
         await act(async () => {
           try {
-            await current().getBaseSubproofs(expectedId, PASSPORTS.john)
+            await current().getBaseSubproofs(expectedId, PASSPORTS.john, registryClient)
           } catch {}
         })
 
         // Expect UnsupportedPassport modal flag set via SettingsContext
         await waitFor(() => expect(current().showUnsupportedPassportModal).toBe(true))
+        await waitFor(async () => {
+          const stored = JSON.parse((await storage.getItem("settings")) ?? "{}")
+          expect(stored.unsupportedIds).toEqual([expectedId])
+        })
 
         generateBaseSubproofsSpy.mockRestore()
       })
+    })
+
+    it("keeps the unsupported flag until a completed check finds the ID supported", async () => {
+      const current = await useSettingsHook()
+      const expectedId = bytesToHex(sha256(PASSPORTS.john.sod.signerInfo.signature.toUInt8Array()))
+
+      await act(async () => {
+        await current().savePassport(PASSPORTS.john, IdSupport.UNSUPPORTED)
+      })
+      await waitFor(() => expect(current().checkUnsupportedId(expectedId)).toBe(true))
+
+      await act(async () => {
+        await current().savePassport(PASSPORTS.john, IdSupport.UNKNOWN)
+      })
+      expect(current().checkUnsupportedId(expectedId)).toBe(true)
+
+      await act(async () => {
+        await current().savePassport(PASSPORTS.john, IdSupport.SUPPORTED)
+      })
+      await waitFor(() => expect(current().checkUnsupportedId(expectedId)).toBe(false))
     })
 
     // This is dealt with on the MRZ Level

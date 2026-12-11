@@ -1,7 +1,6 @@
 import Foundation
 import CommonCrypto
 import CryptoTokenKit
-import BigInt
 
 #if canImport(CryptoKit)
     import CryptoKit
@@ -298,13 +297,16 @@ public func asn1Length( _ data: ArraySlice<UInt8> ) throws -> (Int, Int) {
 
 @available(iOS 13, macOS 10.15, *)
 public func asn1Length(_ data : [UInt8]) throws -> (Int, Int)  {
-    if data[0] < 0x80 {
-        return (Int(binToHex(data[0])), 1)
+    guard let first = data.first else {
+        throw PassportReaderError.CannotDecodeASN1Length
     }
-    if data[0] == 0x81 {
+    if first < 0x80 {
+        return (Int(binToHex(first)), 1)
+    }
+    if first == 0x81 && data.count >= 2 {
         return (Int(binToHex(data[1])), 2)
     }
-    if data[0] == 0x82 {
+    if first == 0x82 && data.count >= 3 {
         let val = binToHex([UInt8](data[1..<3]))
         return (Int(val), 3)
     }
@@ -472,21 +474,6 @@ public func UInt8ArrayToHexString( _ val: [UInt8] ) -> String {
     return val.map { String(format: "%02hhx", $0) }.joined().uppercased()
 }
 
-// NEW
-public func rsaGetFinalE(sig: BigUInt, pubkey: BigUInt) -> BigUInt {
-    var finalE = sig
-    for _ in 0..<16 {
-        finalE = (finalE * finalE) % pubkey
-    }
-    return finalE
-}
-
-// NEW
-public func rsaGetSigQuotient(sig: BigUInt, pubkey: BigUInt, finalE: BigUInt) -> BigUInt {
-     let dividend = sig * finalE // * precision
-     let (quotient, _) = dividend.quotientAndRemainder(dividingBy: pubkey)
-     return quotient
- }
 
 
 // NEW

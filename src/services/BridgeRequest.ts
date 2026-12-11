@@ -13,6 +13,13 @@ export interface BridgeRequestData {
     privateKey: string
   }
   domain: string
+  // Missing on sessions stored before the origin was recorded
+  origin?: string
+}
+
+export interface StoredSession {
+  keyPair: KeyPair
+  origin: string
 }
 
 // This class is used to store bridge requests in storage, allowing them to be resumed if a user rescans a QR code.
@@ -56,19 +63,22 @@ export class BridgeRequestStorage {
   }
 
   /**
-   * Find a key pair by pubkey
+   * Find a stored session by pubkey. Only sessions that recorded an origin can be resumed.
    * @param pubkey The public key to search for
    * @param domain The domain to search for
-   * @returns The keypair if found, undefined otherwise, as uint8Array KeyPair
+   * @returns The session if found, undefined otherwise, with the keypair as uint8Array KeyPair
    */
-  findKeyPairByPubkey(pubkey: string, domain: string): KeyPair | undefined {
+  findSession(pubkey: string, domain: string): StoredSession | undefined {
     const request = this.requests.find((r) => r.pubkey === pubkey && r.domain === domain)
-    if (!request) {
+    if (!request?.origin) {
       return undefined
     }
     return {
-      publicKey: hexToUint8Array(request.keyPair.publicKey),
-      privateKey: hexToUint8Array(request.keyPair.privateKey),
+      keyPair: {
+        publicKey: hexToUint8Array(request.keyPair.publicKey),
+        privateKey: hexToUint8Array(request.keyPair.privateKey),
+      },
+      origin: request.origin,
     }
   }
 
@@ -81,6 +91,7 @@ export class BridgeRequestStorage {
     pubkey: string,
     keyPair: { publicKey: string; privateKey: string },
     domain: string,
+    origin: BridgeRequestData["origin"],
   ): Promise<void> {
     // Check if this pubkey already exists
     const existingIndex = this.requests.findIndex((r) => r.pubkey === pubkey && r.domain === domain)
@@ -91,7 +102,7 @@ export class BridgeRequestStorage {
     }
 
     // Add new request
-    this.requests.push({ pubkey, keyPair, domain })
+    this.requests.push({ pubkey, keyPair, domain, origin })
 
     // Maintain max size - remove oldest if we exceed the limit
     if (this.requests.length > this.maxRequests) {
@@ -106,8 +117,14 @@ export class BridgeRequestStorage {
    * Store a bridge's keypair directly from BridgeInterface
    * @param bridge The bridge instance to extract keypair from
    * @param pubkey The public key to use as identifier
+   * @param origin The origin verified for this session
    */
-  async storeBridgeKeyPair(bridge: BridgeInterface, pubkey: string, domain: string): Promise<void> {
+  async storeSession(
+    bridge: BridgeInterface,
+    pubkey: string,
+    domain: string,
+    origin: BridgeRequestData["origin"],
+  ): Promise<void> {
     const bridgeKeyPair = bridge.getKeyPair()
     await this._addRequest(
       pubkey,
@@ -116,7 +133,16 @@ export class BridgeRequestStorage {
         privateKey: uint8ArrayToHex(bridgeKeyPair.privateKey),
       },
       domain,
+      origin,
     )
+  }
+
+  /**
+   * Remove a stored session, so the next scan connects fresh
+   */
+  async remove(pubkey: string, domain: string): Promise<void> {
+    this.requests = this.requests.filter((r) => !(r.pubkey === pubkey && r.domain === domain))
+    await this._save()
   }
 
   async clear(): Promise<void> {

@@ -8,15 +8,18 @@ import {
   mockDisclosureProofs,
   mockOuterCircuit,
   mockCircuitDSC,
-  mockCircuitIDCheck,
-  mockCircuitIntegrity,
+  mockRegistryClient,
 } from "../mockData"
-import { getOuterCircuit } from "@/lib/circuit-matcher"
+import { getOuterCircuit, getPackagedCircuit } from "@/lib/circuit-matcher"
+import { computeMerkleProof } from "@/lib/native-operations"
+import { createCloudProverError } from "@/lib/errorUtils"
 import { OuterProofErrors } from "@/types/ProofService"
+import {
+  getAadhaarOuterCircuitInputs,
+  getAttestedOuterCircuitInputs,
+  getOuterCircuitProof,
+} from "@zkpassport/utils"
 
-jest.mock("@/services/ProofService/DSCProofService")
-jest.mock("@/services/ProofService/IDCheckProofService")
-jest.mock("@/services/ProofService/IntegrityProofService")
 jest.mock("@/lib/circuit-matcher")
 jest.mock("@/lib/constants", () => ({
   CIRCUIT_VERSION: "1.0.0",
@@ -24,16 +27,23 @@ jest.mock("@/lib/constants", () => ({
 
 jest.mock("@zkpassport/utils", () => {
   const actual = jest.requireActual("@zkpassport/utils") as Record<string, any>
-  const getProofData = jest.fn()
-  getProofData.mockReturnValue({ proof: ["mock-proof-data"], publicInputs: ["mock-public-inputs"] })
-  const getNumberOfPublicInputs = jest.fn()
-  getNumberOfPublicInputs.mockReturnValue(1)
-  const ultraVkToFields = jest.fn()
-  ultraVkToFields.mockReturnValue(["mock-vkey-fields"])
-  const getCircuitMerkleProof = jest.fn()
-  ;(getCircuitMerkleProof as any).mockResolvedValue({ index: 0, path: ["mock-path"] })
-  const getOuterCircuitInputs = jest.fn()
-  ;(getOuterCircuitInputs as any).mockResolvedValue({
+  const getOuterCircuitProof = jest.fn<() => Promise<unknown>>().mockResolvedValue({
+    proof: ["0x01"],
+    publicInputs: ["0x02"],
+    vkey: ["0x03"],
+    keyHash: "0x04",
+    treeHashPath: ["0x05"],
+    treeIndex: "0x0",
+  })
+  const getAttestedOuterCircuitInputs = jest.fn().mockReturnValue({
+    attested_id_proof: { key_hash: "0x01" },
+    disclosure_proofs: [{ key_hash: "0x04" }],
+  })
+  const getAadhaarOuterCircuitInputs = jest.fn().mockReturnValue({
+    aadhaar_id_proof: { key_hash: "0x01" },
+    disclosure_proofs: [{ key_hash: "0x04" }],
+  })
+  const getOuterCircuitInputs = jest.fn<() => Promise<unknown>>().mockResolvedValue({
     csc_to_dsc_proof: { key_hash: "0x01" },
     dsc_to_id_data_proof: { key_hash: "0x02" },
     integrity_check_proof: { key_hash: "0x03" },
@@ -41,11 +51,10 @@ jest.mock("@zkpassport/utils", () => {
   })
   return {
     ...actual,
-    getProofData,
-    getNumberOfPublicInputs,
-    ultraVkToFields,
-    getCircuitMerkleProof,
+    getOuterCircuitProof,
     getOuterCircuitInputs,
+    getAttestedOuterCircuitInputs,
+    getAadhaarOuterCircuitInputs,
     getNowTimestamp: jest.fn().mockReturnValue(1758707194),
   }
 })
@@ -76,8 +85,8 @@ const mockParams = {
   baseSubproofs: mockBaseSubproofs,
   disclosureProofs: mockDisclosureProofs,
   disclosureCircuits: mockDisclosureCircuits,
-  passport: {} as any,
   circuitManifest: mockCircuitManifest,
+  registryClient: mockRegistryClient,
   domainName: "example.com",
   mode: "compressed" as const,
   cloudProverUrl: "https://api.cloudprover.com",
@@ -96,20 +105,9 @@ describe("OuterProofService", () => {
 
   beforeEach(() => {
     jest.clearAllMocks()
-    // Setup other service mocks
-    const DSCModule = jest.requireMock("@/services/ProofService/DSCProofService") as any
-    const IDModule = jest.requireMock("@/services/ProofService/IDCheckProofService") as any
-    const IntegrityModule = jest.requireMock("@/services/ProofService/IntegrityProofService") as any
-
-    DSCModule.default.getInstance.mockReturnValue({
-      safeGetDSCCircuit: (jest.fn() as any).mockResolvedValue(mockCircuitDSC),
-    })
-    IDModule.default.getInstance.mockReturnValue({
-      safeGetIDDataCircuit: (jest.fn() as any).mockResolvedValue(mockCircuitIDCheck),
-    })
-    IntegrityModule.default.getInstance.mockReturnValue({
-      safeGetIntegrityCheckCircuit: (jest.fn() as any).mockResolvedValue(mockCircuitIntegrity),
-    })
+    ;(getPackagedCircuit as jest.MockedFunction<typeof getPackagedCircuit>).mockResolvedValue(
+      mockCircuitDSC,
+    )
 
     // Default fetch to success
     fetchMock = jest.fn()
@@ -168,7 +166,9 @@ describe("OuterProofService", () => {
       expect(getOuterCircuit).toHaveBeenCalledWith(
         mockParams.disclosureProofs.length,
         mockParams.circuitManifest,
+        mockRegistryClient,
         false,
+        undefined,
       )
 
       // Verify progress callbacks
@@ -178,6 +178,122 @@ describe("OuterProofService", () => {
       expect(mockParams.onProgress).toHaveBeenCalledWith("cloud_prover_complete", {
         circuitName: "outer_circuit",
       })
+    })
+
+    it("wraps a camera-read ID's attested ID proof in the Tier 2 outer circuit", async () => {
+      const attested = {
+        name: "attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256_evm",
+        proof: "0xattested",
+        vkeyHash: "0xa",
+        committedInputs: { attested_id_android: { rootKeyLeaf: "0x1", mode: "strict" } },
+      }
+      const registryClient = {
+        ...mockRegistryClient,
+        getLatestCertificateRoot: jest.fn<() => Promise<string>>().mockResolvedValue("0xcert"),
+      }
+
+      const result = await service.generateOuterProof({
+        ...mockParams,
+        baseSubproofs: [attested],
+        registryClient,
+        mode: "compressed-evm",
+      } as any)
+
+      expect(getOuterCircuit).toHaveBeenCalledWith(
+        mockParams.disclosureProofs.length,
+        mockParams.circuitManifest,
+        registryClient,
+        true,
+        "attested_id",
+      )
+      expect(getPackagedCircuit).toHaveBeenCalledWith(
+        attested.name,
+        mockParams.circuitManifest,
+        registryClient,
+      )
+      expect(getAttestedOuterCircuitInputs).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.any(Array),
+        mockParams.circuitManifest.root,
+        "0xcert",
+      )
+      // The device attestation comes with the disclosure proofs' committed inputs
+      expect(Object.keys(result.committedInputs!)).toEqual([
+        "attested_id_android",
+        "compare_age",
+        "compare_birthdate",
+      ])
+    })
+
+    it("wraps an Aadhaar's aadhaar_id proof in the Aadhaar outer circuit", async () => {
+      const aadhaar = { name: "aadhaar_id", proof: "0xaadhaar", vkeyHash: "0xa" }
+
+      const result = await service.generateOuterProof({
+        ...mockParams,
+        baseSubproofs: [aadhaar],
+        mode: "compressed-evm",
+      } as any)
+
+      expect(getOuterCircuit).toHaveBeenCalledWith(
+        mockParams.disclosureProofs.length,
+        mockParams.circuitManifest,
+        mockRegistryClient,
+        true,
+        "aadhaar_id",
+      )
+      expect(getAadhaarOuterCircuitInputs).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.any(Array),
+        mockParams.circuitManifest.root,
+      )
+      expect(Object.keys(result.committedInputs!)).toEqual(["compare_age", "compare_birthdate"])
+    })
+
+    it("should load each base proof's circuit by the name stored on the proof", async () => {
+      await service.generateOuterProof(mockParams as any)
+
+      for (const baseSubproof of mockBaseSubproofs) {
+        expect(getPackagedCircuit).toHaveBeenCalledWith(
+          baseSubproof.name,
+          mockParams.circuitManifest,
+          mockRegistryClient,
+        )
+      }
+    })
+
+    it("should prepare every subproof with the native Merkle proof", async () => {
+      await service.generateOuterProof(mockParams as any)
+
+      for (const subproof of [...mockBaseSubproofs, ...mockDisclosureProofs]) {
+        expect(getOuterCircuitProof).toHaveBeenCalledWith(
+          subproof,
+          expect.anything(),
+          mockParams.circuitManifest,
+          computeMerkleProof,
+        )
+      }
+    })
+
+    it("should throw a CircuitError when a subproof cannot go into the outer circuit", async () => {
+      jest.mocked(getOuterCircuitProof).mockRejectedValueOnce(new Error("Invalid index"))
+
+      await expect(service.generateOuterProof(mockParams as any)).rejects.toMatchObject({
+        errorSubType: CircuitErrorSubType.ProofGenerationFailed,
+        message: OuterProofErrors.FailedToGetOuterCircuitInputs,
+      })
+    })
+
+    it("should throw a CircuitError when a base subproof is missing", async () => {
+      const paramsWithoutDscProof = {
+        ...mockParams,
+        baseSubproofs: mockBaseSubproofs.filter((x) => x.name !== "sig_check_dsc"),
+      }
+
+      await expect(service.generateOuterProof(paramsWithoutDscProof as any)).rejects.toMatchObject({
+        errorSubType: CircuitErrorSubType.BaseSubproofError,
+        message: OuterProofErrors.BaseSubproofNotFound,
+      })
+      expect(getPackagedCircuit).not.toHaveBeenCalled()
     })
 
     it("should handle compressed-evm mode", async () => {
@@ -208,7 +324,9 @@ describe("OuterProofService", () => {
       expect(getOuterCircuit).toHaveBeenCalledWith(
         mockParams.disclosureProofs.length,
         mockParams.circuitManifest,
+        mockRegistryClient,
         true,
+        undefined,
       )
     })
 
@@ -228,16 +346,24 @@ describe("OuterProofService", () => {
       )
     })
 
-    it("should handle cloud prover non-ok response with error body", async () => {
+    it("keeps the status and body of a cloud prover error page that is not JSON", async () => {
       ;(fetchMock as any).mockResolvedValueOnce({
         ok: false,
-        status: 500,
-        statusText: "Internal Server Error",
-        json: async () => ({ error: "prover error" }),
+        status: 502,
+        statusText: "Bad Gateway",
+        text: async () => "<html>502 Bad Gateway</html>",
       } as any)
 
       await expect(service.generateOuterProof(mockParams as any)).rejects.toThrow(
         "Cloud prover failed",
+      )
+      expect(createCloudProverError).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.anything(),
+        expect.objectContaining({
+          responseHeader: "502 Bad Gateway",
+          responseBody: "<html>502 Bad Gateway</html>",
+        }),
       )
     })
 
@@ -314,7 +440,13 @@ describe("OuterProofService", () => {
       ).rejects.toThrow(CircuitError)
 
       // Verify it tried to get outer circuit with 0 disclosure proofs
-      expect(getOuterCircuit).toHaveBeenCalledWith(0, mockParams.circuitManifest, false)
+      expect(getOuterCircuit).toHaveBeenCalledWith(
+        0,
+        mockParams.circuitManifest,
+        mockRegistryClient,
+        false,
+        undefined,
+      )
 
       // Verify the error details
       try {

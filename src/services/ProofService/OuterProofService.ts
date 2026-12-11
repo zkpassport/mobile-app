@@ -1,24 +1,24 @@
 import {
   PackagedCircuit,
-  PassportViewModel,
   CircuitManifest,
   ProofResult,
   OuterCircuitProof,
-  getProofData,
-  getNumberOfPublicInputs,
-  ultraVkToFields,
-  getCircuitMerkleProof,
+  getOuterCircuitProof,
   getOuterCircuitInputs,
-  ProofData,
+  AADHAAR_CIRCUIT_NAME,
+  getAadhaarOuterCircuitInputs,
+  getAttestedOuterCircuitInputs,
   withRetry,
 } from "@zkpassport/utils"
-import { getOuterCircuit } from "@/lib/circuit-matcher"
+import type { RegistryClient } from "@zkpassport/registry"
+import { getOuterCircuit, getPackagedCircuit } from "@/lib/circuit-matcher"
 import { computeMerkleProof } from "@/lib/native-operations"
 import { CircuitError, CircuitErrorSubType, ZKPassportError } from "@/types/Error"
 import {
   createCloudProverError,
   getCloudProverErrorSubType,
   getVkeysAndPublicInputs,
+  parseError,
 } from "@/lib/errorUtils"
 import {
   OuterProofParams,
@@ -31,74 +31,17 @@ import {
   TimingEvents,
   ProofModeEnum,
 } from "@/types/ProofService"
-import DSCProofService from "./DSCProofService"
-import IDCheckProofService from "./IDCheckProofService"
-import IntegrityProofService from "./IntegrityProofService"
 
 export class OuterProofService {
   private static instance: OuterProofService
-  private dscProofService: DSCProofService
-  private idCheckProofService: IDCheckProofService
-  private integrityProofService: IntegrityProofService
 
-  private constructor() {
-    this.dscProofService = DSCProofService.getInstance()
-    this.idCheckProofService = IDCheckProofService.getInstance()
-    this.integrityProofService = IntegrityProofService.getInstance()
-  }
+  private constructor() {}
 
   public static getInstance(): OuterProofService {
     if (!OuterProofService.instance) {
       OuterProofService.instance = new OuterProofService()
     }
     return OuterProofService.instance
-  }
-
-  private async safeGetCircuitMerkleProof(
-    vkeyHash: string,
-    circuitManifest: CircuitManifest,
-    computeMerkleProofFn: (
-      leaves: bigint[],
-      index: number,
-      height: number,
-    ) => Promise<{ root: string; index: number; path: string[] }>,
-  ): Promise<{ index: number; path: string[] }> {
-    try {
-      const { index, path } = await getCircuitMerkleProof(
-        vkeyHash,
-        circuitManifest,
-        computeMerkleProofFn,
-      )
-      return { index, path }
-    } catch (error) {
-      throw new CircuitError(
-        CircuitErrorSubType.ProofGenerationFailed,
-        OuterProofErrors.FailedToGenerateMerkleProof,
-        {
-          circuit_name: ProofNames.Outer,
-          error_details: error,
-        },
-      )
-    }
-  }
-
-  private async safeGetProofData(subproof: ProofResult): Promise<ProofData> {
-    try {
-      const proofData = getProofData(
-        subproof.proof as string,
-        getNumberOfPublicInputs(subproof.name as string),
-      )
-      return proofData
-    } catch (error) {
-      throw new CircuitError(
-        CircuitErrorSubType.ProofGenerationFailed,
-        OuterProofErrors.FailedToGetProofData,
-        {
-          circuit_name: ProofNames.Outer,
-          error_details: error,
-        },
-      )
-    }
   }
 
   /**
@@ -109,82 +52,43 @@ export class OuterProofService {
     circuit: PackagedCircuit,
     circuitManifest: CircuitManifest,
   ): Promise<OuterCircuitProof> {
-    const proofData = await this.safeGetProofData(subproof)
-
-    const { index, path } = await this.safeGetCircuitMerkleProof(
-      subproof.vkeyHash as string,
-      circuitManifest,
-      computeMerkleProof,
-    )
-
-    return {
-      proof: proofData.proof.map((x) => `0x${x}`),
-      keyHash: subproof.vkeyHash as unknown as string,
-      vkey: ultraVkToFields(Buffer.from(circuit.vkey ?? "", "base64")),
-      publicInputs: proofData.publicInputs,
-      treeHashPath: path,
-      treeIndex: `0x${index.toString(16)}`,
+    try {
+      return await getOuterCircuitProof(subproof, circuit, circuitManifest, computeMerkleProof)
+    } catch (error) {
+      throw new CircuitError(
+        CircuitErrorSubType.ProofGenerationFailed,
+        OuterProofErrors.FailedToGetOuterCircuitInputs,
+        {
+          circuit_name: ProofNames.Outer,
+          error_details: error,
+        },
+      )
     }
   }
 
   /**
-   * Prepares CSC to DSC outer circuit proof
+   * Prepares the outer circuit proof for a base subproof, using the circuit named on the
+   * subproof so the ID and its certificates don't have to be checked again
    */
-  private async prepareCscToDscOuterCircuitProof(
+  private async prepareBaseOuterCircuitProof(
     baseSubproofs: ProofResult[],
-    passport: PassportViewModel,
+    namePrefix: ProofNames,
     circuitManifest: CircuitManifest,
-    chainId?: number,
+    registryClient: RegistryClient,
   ): Promise<OuterCircuitProof> {
-    const cscToDscSubproof = baseSubproofs.find((x) =>
-      x.name?.startsWith(ProofNames.SigCheckDsc),
-    ) as ProofResult
-    const cscToDscCircuit = await this.dscProofService.safeGetDSCCircuit(
-      passport,
-      circuitManifest,
-      chainId,
-    )
-    return await this.prepareOuterCircuitProof(cscToDscSubproof, cscToDscCircuit, circuitManifest)
-  }
-
-  /**
-   * Prepares DSC to ID outer circuit proof
-   */
-  private async prepareDscToIdOuterCircuitProof(
-    baseSubproofs: ProofResult[],
-    passport: PassportViewModel,
-    circuitManifest: CircuitManifest,
-  ): Promise<OuterCircuitProof> {
-    const dscToIdSubproof = baseSubproofs.find((x) =>
-      x.name?.startsWith(ProofNames.SigCheckIdData),
-    ) as ProofResult
-    const dscToIdCircuit = await this.idCheckProofService.safeGetIDDataCircuit(
-      passport,
-      circuitManifest,
-    )
-    return await this.prepareOuterCircuitProof(dscToIdSubproof, dscToIdCircuit, circuitManifest)
-  }
-
-  /**
-   * Prepares integrity check outer circuit proof
-   */
-  private async prepareIntegrityCheckOuterCircuitProof(
-    baseSubproofs: ProofResult[],
-    passport: PassportViewModel,
-    circuitManifest: CircuitManifest,
-  ): Promise<OuterCircuitProof> {
-    const integrityCheckSubproof = baseSubproofs.find((x) =>
-      x.name?.startsWith(ProofNames.DataIntegrity),
-    ) as ProofResult
-    const integrityCheckCircuit = await this.integrityProofService.safeGetIntegrityCheckCircuit(
-      passport,
-      circuitManifest,
-    )
-    return await this.prepareOuterCircuitProof(
-      integrityCheckSubproof,
-      integrityCheckCircuit,
-      circuitManifest,
-    )
+    const subproof = baseSubproofs.find((x) => x.name?.startsWith(namePrefix))
+    if (!subproof?.name) {
+      throw new CircuitError(
+        CircuitErrorSubType.BaseSubproofError,
+        OuterProofErrors.BaseSubproofNotFound,
+        {
+          circuit_name: ProofNames.Outer,
+          error_details: `No base subproof found for ${namePrefix}`,
+        },
+      )
+    }
+    const circuit = await getPackagedCircuit(subproof.name, circuitManifest, registryClient)
+    return await this.prepareOuterCircuitProof(subproof, circuit, circuitManifest)
   }
 
   private async useCloudProver(
@@ -223,9 +127,10 @@ export class OuterProofService {
       )
 
       if (!response.ok) {
-        const errorResponse = await response.json()
-        console.log("Error calling cloud prover: " + JSON.stringify(errorResponse))
-        const errorSubType = getCloudProverErrorSubType(errorResponse)
+        // Read as text: an error page from the load balancer is not JSON
+        const responseBody = await response.text()
+        console.log("Error calling cloud prover: " + responseBody)
+        const errorSubType = getCloudProverErrorSubType(new Error(responseBody))
         // Get commitments for the cloud prover error
         const commitments = getVkeysAndPublicInputs(outerCircuitInputs)
 
@@ -233,7 +138,7 @@ export class OuterProofService {
         throw createCloudProverError(outerCircuit.name, errorSubType, {
           proverUrl: cloudProverUrl,
           responseHeader: response.status + " " + response.statusText,
-          responseBody: JSON.stringify(errorResponse),
+          responseBody,
           vkeys: commitments?.vkeys,
           publicInputs: commitments?.publicInputs,
         })
@@ -261,7 +166,7 @@ export class OuterProofService {
 
       throw createCloudProverError(outerCircuit.name, errorSubType, {
         proverUrl: cloudProverUrl,
-        responseBody: JSON.stringify(error),
+        originalError: parseError(error),
         vkeys: commitments?.vkeys,
         publicInputs: commitments?.publicInputs,
       })
@@ -271,9 +176,17 @@ export class OuterProofService {
   private async getOuterCircuit(
     disclosureProofsLength: number,
     circuitManifest: CircuitManifest,
+    registryClient: RegistryClient,
     evm = false,
+    singleBaseProof?: "attested_id" | "aadhaar_id",
   ): Promise<PackagedCircuit> {
-    const outerCircuit = await getOuterCircuit(disclosureProofsLength, circuitManifest, evm)
+    const outerCircuit = await getOuterCircuit(
+      disclosureProofsLength,
+      circuitManifest,
+      registryClient,
+      evm,
+      singleBaseProof,
+    )
     if (!outerCircuit) {
       throw new CircuitError(
         CircuitErrorSubType.CircuitNotFound,
@@ -316,6 +229,56 @@ export class OuterProofService {
     }
   }
 
+  private async getAttestedOuterCircuitInputs(
+    attestedIdOuterCircuitProof: OuterCircuitProof,
+    disclosureOuterCircuitProofs: OuterCircuitProof[],
+    circuitManifestRoot: string,
+    registryClient: RegistryClient,
+  ): Promise<any> {
+    try {
+      // A camera-read ID uses no certificate, but the verifier checks this root as for a chip ID
+      const certificateRegistryRoot = await registryClient.getLatestCertificateRoot()
+      return getAttestedOuterCircuitInputs(
+        attestedIdOuterCircuitProof,
+        disclosureOuterCircuitProofs,
+        circuitManifestRoot,
+        certificateRegistryRoot,
+      )
+    } catch (error) {
+      throw new CircuitError(
+        CircuitErrorSubType.ProofGenerationFailed,
+        OuterProofErrors.FailedToGetOuterCircuitInputs,
+        {
+          circuit_name: ProofNames.Outer,
+          error_details: error,
+        },
+      )
+    }
+  }
+
+  private getAadhaarOuterCircuitInputs(
+    aadhaarIdOuterCircuitProof: OuterCircuitProof,
+    disclosureOuterCircuitProofs: OuterCircuitProof[],
+    circuitManifestRoot: string,
+  ) {
+    try {
+      return getAadhaarOuterCircuitInputs(
+        aadhaarIdOuterCircuitProof,
+        disclosureOuterCircuitProofs,
+        circuitManifestRoot,
+      )
+    } catch (error) {
+      throw new CircuitError(
+        CircuitErrorSubType.ProofGenerationFailed,
+        OuterProofErrors.FailedToGetOuterCircuitInputs,
+        {
+          circuit_name: ProofNames.Outer,
+          error_details: error,
+        },
+      )
+    }
+  }
+
   /**
    * Generates outer compression proof using cloud prover
    */
@@ -324,46 +287,30 @@ export class OuterProofService {
       baseSubproofs,
       disclosureProofs,
       disclosureCircuits,
-      passport,
       circuitManifest,
       cloudProverUrl,
       mode,
-      devMode,
+      registryClient,
       onProgress,
     } = params
 
-    const chainId = devMode ? 11155111 : 1
+    // A camera-read ID has one attested ID base proof in place of the three chip ones, and an
+    // Aadhaar one aadhaar_id proof
+    const attestedIdProof = baseSubproofs.find((x) => x.name?.startsWith("attested_id"))
+    const aadhaarIdProof = baseSubproofs.find((x) => x.name === AADHAAR_CIRCUIT_NAME)
 
     // Get outer circuit
     const outerCircuit = await this.getOuterCircuit(
       disclosureProofs.length,
       circuitManifest,
+      registryClient,
       mode === ProofModeEnum.CompressedEvm,
+      attestedIdProof ? "attested_id" : aadhaarIdProof ? "aadhaar_id" : undefined,
     )
 
     if (onProgress) {
       onProgress(TimingEvents.OuterCircuitInputsGeneration, { circuitName: outerCircuit.name })
     }
-
-    // Prepare base subproofs for outer circuit
-    const cscToDscOuterCircuitProof = await this.prepareCscToDscOuterCircuitProof(
-      baseSubproofs,
-      passport,
-      circuitManifest,
-      chainId,
-    )
-
-    const dscToIdOuterCircuitProof = await this.prepareDscToIdOuterCircuitProof(
-      baseSubproofs,
-      passport,
-      circuitManifest,
-    )
-
-    const integrityCheckOuterCircuitProof = await this.prepareIntegrityCheckOuterCircuitProof(
-      baseSubproofs,
-      passport,
-      circuitManifest,
-    )
 
     // Prepare disclosure outer circuit proofs
     const disclosureOuterCircuitProofs: OuterCircuitProof[] = []
@@ -391,14 +338,51 @@ export class OuterProofService {
       disclosureOuterCircuitProofs.push(disclosureOuterCircuitProof)
     }
 
-    // Get outer circuit inputs
-    const outerCircuitInputs = await this.getOuterCircuitInputs(
-      cscToDscOuterCircuitProof,
-      dscToIdOuterCircuitProof,
-      integrityCheckOuterCircuitProof,
-      disclosureOuterCircuitProofs,
-      circuitManifest.root,
-    )
+    const outerCircuitInputs = aadhaarIdProof
+      ? this.getAadhaarOuterCircuitInputs(
+          await this.prepareBaseOuterCircuitProof(
+            baseSubproofs,
+            AADHAAR_CIRCUIT_NAME as ProofNames,
+            circuitManifest,
+            registryClient,
+          ),
+          disclosureOuterCircuitProofs,
+          circuitManifest.root,
+        )
+      : attestedIdProof
+        ? await this.getAttestedOuterCircuitInputs(
+            await this.prepareBaseOuterCircuitProof(
+              baseSubproofs,
+              attestedIdProof.name as ProofNames,
+              circuitManifest,
+              registryClient,
+            ),
+            disclosureOuterCircuitProofs,
+            circuitManifest.root,
+            registryClient,
+          )
+        : await this.getOuterCircuitInputs(
+            await this.prepareBaseOuterCircuitProof(
+              baseSubproofs,
+              ProofNames.SigCheckDsc,
+              circuitManifest,
+              registryClient,
+            ),
+            await this.prepareBaseOuterCircuitProof(
+              baseSubproofs,
+              ProofNames.SigCheckIdData,
+              circuitManifest,
+              registryClient,
+            ),
+            await this.prepareBaseOuterCircuitProof(
+              baseSubproofs,
+              ProofNames.DataIntegrity,
+              circuitManifest,
+              registryClient,
+            ),
+            disclosureOuterCircuitProofs,
+            circuitManifest.root,
+          )
 
     // Call cloud prover
     if (onProgress) {
@@ -416,9 +400,10 @@ export class OuterProofService {
       onProgress(TimingEvents.CloudProverComplete, { circuitName: outerCircuit.name })
     }
 
-    // Collect committed inputs from disclosure proofs
-    const committedInputs = disclosureProofs
-      .map((x) => x.committedInputs)
+    // Collect committed inputs from disclosure proofs, and a camera-read ID's device attestation,
+    // which a Tier 2 outer proof commits to first
+    const committedInputs = [attestedIdProof, ...disclosureProofs]
+      .map((x) => x?.committedInputs)
       .reduce((acc, curr) => {
         if (curr) {
           return { ...acc, ...curr }

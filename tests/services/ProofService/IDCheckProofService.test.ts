@@ -46,12 +46,14 @@ describe("IDCheckProofService", () => {
       const result = await service.safeGetIDDataCircuit(
         mockParams.passport,
         mockCircuitManifest as any,
+        mockParams.registryClient,
       )
 
       expect(result).toBe(mockCircuitIDCheck)
       expect(circuitMatcher.getIDDataCircuit).toHaveBeenCalledWith(
         mockParams.passport,
         mockCircuitManifest,
+        mockParams.registryClient,
       )
     })
 
@@ -59,11 +61,19 @@ describe("IDCheckProofService", () => {
       ;(getIDDataCircuit as jest.MockedFunction<typeof getIDDataCircuit>).mockResolvedValue(null)
 
       await expect(
-        service.safeGetIDDataCircuit(mockParams.passport, mockCircuitManifest as any),
+        service.safeGetIDDataCircuit(
+          mockParams.passport,
+          mockCircuitManifest as any,
+          mockParams.registryClient,
+        ),
       ).rejects.toThrow(CircuitError)
 
       try {
-        await service.safeGetIDDataCircuit(mockParams.passport, mockCircuitManifest as any)
+        await service.safeGetIDDataCircuit(
+          mockParams.passport,
+          mockCircuitManifest as any,
+          mockParams.registryClient,
+        )
       } catch (error) {
         expect(error).toBeInstanceOf(CircuitError)
         expect((error as CircuitError).errorSubType).toBe(CircuitErrorSubType.CircuitNotFound)
@@ -167,36 +177,6 @@ describe("IDCheckProofService", () => {
       ;(lib.needsLowMemoryProver as jest.Mock).mockReturnValue(true)
 
       await service.generateIDDataProof(mockParams as any)
-
-      expect(noir.setupCircuit).toHaveBeenCalledWith(mockCircuitIDCheck, true)
-    })
-
-    it("should force low memory prover when specified in params", async () => {
-      // Mock circuit matcher
-      ;(getIDDataCircuit as jest.MockedFunction<typeof getIDDataCircuit>).mockResolvedValue(
-        mockCircuitIDCheck,
-      )
-
-      // Mock circuit inputs
-      jest.spyOn(zkpassportUtils, "getIDDataCircuitInputs").mockResolvedValue({
-        inputs: "mock-id-inputs",
-      } as any)
-
-      // Mock circuit operations
-      ;(noir.setupCircuit as jest.MockedFunction<typeof noir.setupCircuit>).mockResolvedValue(
-        "circuit-id",
-      )
-      ;(noir.generateProof as jest.MockedFunction<typeof noir.generateProof>).mockResolvedValue({
-        proofWithPublicInputs: "mock-id-proof",
-      })
-
-      // Mock needsLowMemoryProver
-      const lib = require("@/lib")
-      ;(lib.needsLowMemoryProver as jest.Mock).mockReturnValue(false)
-
-      const paramsWithForceLowMemory = { ...mockParams, forceLowMemoryProver: true }
-
-      await service.generateIDDataProof(paramsWithForceLowMemory as any)
 
       expect(noir.setupCircuit).toHaveBeenCalledWith(mockCircuitIDCheck, true)
     })

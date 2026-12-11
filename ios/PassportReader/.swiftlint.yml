@@ -1,0 +1,11 @@
+# Chip data reaches this package unvalidated, so a trap here kills the app.
+# force_try and force_cast fail the build; force_unwrapping is reported until
+# the remaining call sites are rewritten.
+only_rules:
+  - force_try
+  - force_cast
+  - force_unwrapping
+force_unwrapping:
+  severity: warning
+excluded:
+  - Tests

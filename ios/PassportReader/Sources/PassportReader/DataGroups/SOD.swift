@@ -1,6 +1,5 @@
 import Foundation
 import OpenSSL
-import BigInt
 
 // Format of SOD: ASN1 - Signed Data  (taken from rfc5652 - https://tools.ietf.org/html/rfc5652):
 // The SOD is a CMS container of type Signed-data
@@ -104,8 +103,10 @@ public class SOD : DataGroup {
                 throw PassportReaderError.UnableToExtractPubKeyFromSOD
             }
             asn1 = try SimpleASN1DumpParser().parse(data: Data(pubKeyUInt8Array))
-            let pubKeyModulus = hexRepToBin(asn1.getChild(0)!.value)
-            return pubKeyModulus
+            guard let modulus = asn1.getChild(0) else {
+                throw PassportReaderError.UnableToExtractPubKeyFromSOD
+            }
+            return hexRepToBin(modulus.value)
         } else {
             throw PassportReaderError.UnableToExtractPubKeyFromSOD
         }
@@ -242,7 +243,11 @@ public class SOD : DataGroup {
             throw OpenSSLError.UnableToExtractSignedDataFromPKCS7("Data in invalid format")
         }
         
-        var bytes = [UInt8](self.pkcs7CertificateData[signedAttrs.pos ..< signedAttrs.pos + signedAttrs.headerLen + signedAttrs.length])
+        let end = signedAttrs.pos + signedAttrs.headerLen + signedAttrs.length
+        guard signedAttrs.pos >= 0, signedAttrs.pos < end, end <= self.pkcs7CertificateData.count else {
+            throw OpenSSLError.UnableToExtractSignedDataFromPKCS7("Data in invalid format")
+        }
+        var bytes = [UInt8](self.pkcs7CertificateData[signedAttrs.pos ..< end])
         
         // The first byte will be 0xA0 -> as its a explicit tag for a contextual item which we need to convert
         // for the hash to calculate correctly

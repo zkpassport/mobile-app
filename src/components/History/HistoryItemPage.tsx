@@ -11,7 +11,7 @@ import {
 import { HistoryItem } from "@/types"
 import {
   AccessRequestHeader,
-  VerificationCriteriaList,
+  RequestedInfo,
   VerificationRequestInfo,
 } from "@/components/AccessRequest"
 import { useTranslation } from "react-i18next"
@@ -91,12 +91,12 @@ const HistoryItemPage: React.FC<HistoryItemPageProps> = ({ item, onBack, onDelet
 
         <View style={styles.divider} />
 
-        {/* Verification Criteria Section */}
-        <VerificationCriteriaList
-          title={t("history.informationShared")}
-          items={item.metadata.accessItems}
-          history={true}
-        />
+        <View style={styles.requestedInfo}>
+          <RequestedInfo
+            items={HistoryService.getRequestedItems(item)}
+            recipient={item.request.service?.name || t("requested.thisWebsite")}
+          />
+        </View>
 
         <View style={styles.divider} />
 
@@ -140,6 +140,9 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     backgroundColor: "rgba(255, 255, 255, 0.1)",
+  },
+  requestedInfo: {
+    paddingVertical: 24,
   },
   deleteButton: {
     flexDirection: "row",

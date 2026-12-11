@@ -33,7 +33,7 @@ const LoadingView = ({
     <View style={styles.container}>
       <View style={styles.content}>
         <Image
-          source={require("@/assets/images/zkpassport-app-home-logo.png")}
+          source={require("@/assets/images/zkpassport-app-home-logo.webp")}
           style={styles.logo}
           resizeMode="contain"
         />

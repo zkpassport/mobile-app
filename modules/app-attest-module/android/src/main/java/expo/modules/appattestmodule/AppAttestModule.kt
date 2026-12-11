@@ -7,6 +7,7 @@ import expo.modules.kotlin.exception.CodedException
 import com.google.android.gms.tasks.Task
 import com.google.android.play.core.integrity.IntegrityManager
 import com.google.android.play.core.integrity.IntegrityManagerFactory
+import com.google.android.play.core.integrity.IntegrityServiceException
 import com.google.android.play.core.integrity.IntegrityTokenRequest
 import com.google.android.play.core.integrity.IntegrityTokenResponse
 import com.google.android.gms.common.GoogleApiAvailability
@@ -42,10 +43,53 @@ import java.security.Security
 import java.net.URL
 import java.net.HttpURLConnection
 import kotlinx.coroutines.delay
+import kotlin.coroutines.coroutineContext
 import java.math.BigInteger
 import java.security.KeyPair
 
-class AppAttestException(message: String, code: String = "APPATTEST_ERROR") : CodedException(code, message, null)
+class AppAttestException(
+  message: String,
+  code: String = "APPATTEST_ERROR",
+  val retryable: Boolean = false
+) : CodedException(code, message, null)
+
+// Values of com.google.android.play.core.integrity.model.IntegrityErrorCode, kept as literals so
+// a code missing from the bundled library version still compiles
+private val INTEGRITY_ERROR_NAMES = mapOf(
+  -1 to "API_NOT_AVAILABLE",
+  -2 to "PLAY_STORE_NOT_FOUND",
+  -3 to "NETWORK_ERROR",
+  -4 to "PLAY_STORE_ACCOUNT_NOT_FOUND",
+  -5 to "APP_NOT_INSTALLED",
+  -6 to "PLAY_SERVICES_NOT_FOUND",
+  -7 to "APP_UID_MISMATCH",
+  -8 to "TOO_MANY_REQUESTS",
+  -9 to "CANNOT_BIND_TO_SERVICE",
+  -10 to "NONCE_TOO_SHORT",
+  -11 to "NONCE_TOO_LONG",
+  -12 to "GOOGLE_SERVER_UNAVAILABLE",
+  -13 to "NONCE_IS_NOT_BASE64",
+  -14 to "PLAY_STORE_VERSION_OUTDATED",
+  -15 to "PLAY_SERVICES_VERSION_OUTDATED",
+  -16 to "CLOUD_PROJECT_NUMBER_IS_INVALID",
+  -17 to "CLIENT_TRANSIENT_ERROR",
+  -100 to "INTERNAL_ERROR",
+)
+
+// Google documents these as worth retrying with backoff; the rest need the user or us to act
+private val RETRYABLE_INTEGRITY_ERRORS = setOf(-3, -8, -9, -12, -17, -100)
+
+private fun integrityException(e: Exception): AppAttestException {
+  if (e !is IntegrityServiceException) {
+    return AppAttestException("Failed to get integrity token: ${e.message}", "APPATTEST_INTEGRITY_ERROR", true)
+  }
+  val name = INTEGRITY_ERROR_NAMES[e.errorCode] ?: "ERROR_${e.errorCode}"
+  return AppAttestException(
+    "Failed to get integrity token: ${e.message}",
+    "APPATTEST_INTEGRITY_$name",
+    e.errorCode in RETRYABLE_INTEGRITY_ERRORS
+  )
+}
 
 // P-256 curve parameters
 data class CurveParams(
@@ -64,6 +108,18 @@ class AppAttestModule : Module() {
   private var integrityManager: IntegrityManager? = null
   private val keyAliasPrefix = "zkpassport_attestation_"
   private val androidKeyStore = "AndroidKeyStore"
+
+  companion object {
+    // A key with an attestation challenge can be provisioned over the network on first use
+    private const val KEY_GENERATION_TIMEOUT_MS = 20_000L
+    // One Play Integrity token request; the caller retries a slow one
+    private const val INTEGRITY_TOKEN_TIMEOUT_MS = 15_000L
+    // The whole attestation, retries included, so a stuck step rejects instead of hanging the flow
+    private const val ATTESTATION_TIMEOUT_MS = 60_000L
+  }
+
+  // Keystore and network work runs here, off the UI thread and off the shared Expo module queue
+  private val moduleScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
   private data class KeyAttestationData(
     val keyAlias: String,
@@ -95,6 +151,7 @@ class AppAttestModule : Module() {
     maxDelayMs: Long = 10000L,
     factor: Double = 2.0,
     operationName: String = "operation",
+    shouldRetry: (Exception) -> Boolean = { true },
     operation: suspend () -> T
   ): T {
     var currentDelay = initialDelayMs
@@ -104,7 +161,13 @@ class AppAttestModule : Module() {
       try {
         return operation()
       } catch (e: Exception) {
+        // A caller whose timeout fired is cancelled and must not keep retrying
+        coroutineContext.ensureActive()
         lastException = e
+        if (!shouldRetry(e)) {
+          Log.w(TAG, "$operationName failed and is not retryable: ${e.message}")
+          throw e
+        }
         if (attempt < maxAttempts - 1) {
           Log.w(TAG, "Attempt ${attempt + 1}/$maxAttempts failed for $operationName: ${e.message}. Retrying in ${currentDelay}ms...")
           delay(currentDelay)
@@ -128,94 +191,179 @@ class AppAttestModule : Module() {
           Signature.getInstance("SHA256withECDSA") // fallback
   }
 
+  // A stuck keystore or network call cannot be interrupted, so this bounds only the wait for it
+  private suspend fun <T> awaitAtMost(timeoutMs: Long, block: suspend CoroutineScope.() -> T): T {
+    val work = moduleScope.async(Dispatchers.IO, block = block)
+    try {
+      return withTimeout(timeoutMs) { work.await() }
+    } finally {
+      work.cancel()
+    }
+  }
+
   private fun generateAttestation(keyId: String, clientDataHashB64: String, promise: Promise) {
-    GlobalScope.launch(Dispatchers.Main) {
+    moduleScope.launch {
       try {
-        val keyAlias = keyAliasPrefix + keyId
-        val clientDataHash = Base64.decode(clientDataHashB64, Base64.DEFAULT)
-
-        // Left-pad clientDataHash with zeros to 32 bytes
-        val paddedClientDataHash = leftPadToSize(clientDataHash, 32)
-
-        // Get the key from keystore
-        val keyStore: KeyStore = KeyStore.getInstance(androidKeyStore).apply {
-            load(null)
-        }
-
-        if (!keyStore.containsAlias(keyAlias)) {
-          throw AppAttestException("Key not found")
-        }
-
-        // Get key attestation certificates
-        val certificateChain = keyStore.getCertificateChain(keyAlias)
-        val keyAttestationData = if (certificateChain != null && certificateChain.isNotEmpty()) {
-          val publicKey = certificateChain[0].publicKey
-          KeyAttestationData(
-            keyAlias = keyAlias,
-            attestationCertificates = certificateChain.map { cert ->
-              Base64.encodeToString(cert.encoded, Base64.NO_WRAP)
-            },
-            publicKey = Base64.encodeToString(publicKey.encoded, Base64.NO_WRAP)
-          )
-        } else null
-
-        // Sign the client data hash with the hardware key
-        val entry: KeyStore.Entry = keyStore.getEntry(keyAlias, null)
-        if (entry !is KeyStore.PrivateKeyEntry) {
-            Log.w(TAG, "Not an instance of a PrivateKeyEntry")
-            throw AppAttestException("Not an instance of a PrivateKeyEntry")
-        }
-        val signatureBytes: ByteArray = platformEcdsaSignature().run {
-            initSign(entry.privateKey)
-            update(paddedClientDataHash)
-            sign()
-        }
-        val signatureB64 = Base64.encodeToString(signatureBytes, Base64.NO_WRAP)
-
-        val nonce = getNonceData(paddedClientDataHash, signatureBytes)
-        Log.d(TAG, "Nonce = " + nonce)
-
-        // Request Play Integrity token with retry logic
-        val encryptedToken = withRetry(
-          maxAttempts = 3,
-          initialDelayMs = 1000L,
-          operationName = "requestIntegrityToken"
-        ) {
-          requestIntegrityToken(nonce)
-        }
-        Log.d(TAG, "Encrypted token = " + encryptedToken)
-
-        // Decrypt the token via server with retry logic
-        val decryptedTokenAndSignature = withRetry(
-          maxAttempts = 3,
-          initialDelayMs = 1000L,
-          operationName = "decryptIntegrityToken"
-        ) {
-          decryptIntegrityToken(encryptedToken, certificateChain)
-        }
-        val decryptedTokenB64 = Base64.encodeToString(decryptedTokenAndSignature.toString().toByteArray(), Base64.NO_WRAP)
-        Log.d(TAG, "Decrypted token = " + decryptedTokenAndSignature)
-
-        // Parse the JWT token to extract information
-        val (appId, environment) = getAppIdAndEnvironment(decryptedTokenAndSignature.get("decryptedToken").asJsonObject)
-
-        // Create comprehensive attestation response
-        val attestationResponse = createAttestationResponse(
-          keyId = keyId,
-          playIntegrityToken = decryptedTokenB64,
-          keyAttestationData = keyAttestationData,
-          signature = signatureB64,
-          clientDataHashB64 = clientDataHashB64,
-          appId = appId,
-          environment = environment
-        )
-
+        val attestationResponse =
+          awaitAtMost(ATTESTATION_TIMEOUT_MS) { attestKey(keyId, clientDataHashB64) }
         promise.resolve(attestationResponse)
+      } catch (e: CancellationException) {
+        // Only the timeout above, or the module going away, cancels this job
+        Log.e(TAG, "attestKey did not finish within ${ATTESTATION_TIMEOUT_MS}ms", e)
+        promise.reject(
+          AppAttestException(
+            "Attesting the key did not finish within ${ATTESTATION_TIMEOUT_MS / 1000}s",
+            "APPATTEST_TIMEOUT"
+          )
+        )
+      } catch (e: CodedException) {
+        Log.e(TAG, "attestKey failed", e)
+        promise.reject(AppAttestException("Failed to attest key: ${e.message}", e.code))
       } catch (e: Exception) {
         Log.e(TAG, "attestKey failed", e)
         promise.reject(AppAttestException("Failed to attest key: ${e.message}"))
       }
     }
+  }
+
+  // Signs the client data hash with the hardware key and binds that signature to a Play Integrity token
+  private suspend fun attestKey(keyId: String, clientDataHashB64: String): String {
+    val keyAlias = keyAliasPrefix + keyId
+    val clientDataHash = Base64.decode(clientDataHashB64, Base64.DEFAULT)
+
+    // Left-pad clientDataHash with zeros to 32 bytes
+    val paddedClientDataHash = leftPadToSize(clientDataHash, 32)
+
+    // The keystore waits on the secure hardware, so this must not run on the UI thread
+    val (certificateChain, signatureBytes) = withContext(Dispatchers.IO) {
+      val keyStore: KeyStore = KeyStore.getInstance(androidKeyStore).apply {
+          load(null)
+      }
+
+      if (!keyStore.containsAlias(keyAlias)) {
+        throw AppAttestException("Key not found", "APPATTEST_KEY_NOT_FOUND")
+      }
+
+      // Get key attestation certificates
+      val certificateChain = keyStore.getCertificateChain(keyAlias)
+
+      // Sign the client data hash with the hardware key
+      val entry: KeyStore.Entry = keyStore.getEntry(keyAlias, null)
+      if (entry !is KeyStore.PrivateKeyEntry) {
+          Log.w(TAG, "Not an instance of a PrivateKeyEntry")
+          throw AppAttestException("Not an instance of a PrivateKeyEntry", "APPATTEST_KEY_NOT_FOUND")
+      }
+      val signatureBytes: ByteArray = platformEcdsaSignature().run {
+          initSign(entry.privateKey)
+          update(paddedClientDataHash)
+          sign()
+      }
+      Pair(certificateChain, signatureBytes)
+    }
+
+    val keyAttestationData = if (certificateChain != null && certificateChain.isNotEmpty()) {
+      val publicKey = certificateChain[0].publicKey
+      KeyAttestationData(
+        keyAlias = keyAlias,
+        attestationCertificates = certificateChain.map { cert ->
+          Base64.encodeToString(cert.encoded, Base64.NO_WRAP)
+        },
+        publicKey = Base64.encodeToString(publicKey.encoded, Base64.NO_WRAP)
+      )
+    } else null
+
+    val signatureB64 = Base64.encodeToString(signatureBytes, Base64.NO_WRAP)
+
+    val nonce = getNonceData(paddedClientDataHash, signatureBytes)
+    Log.d(TAG, "Nonce = " + nonce)
+
+    // Request Play Integrity token with retry logic
+    val encryptedToken = withRetry(
+      maxAttempts = 3,
+      initialDelayMs = 1000L,
+      operationName = "requestIntegrityToken",
+      shouldRetry = { it is AppAttestException && it.retryable }
+    ) {
+      requestIntegrityToken(nonce)
+    }
+    Log.d(TAG, "Encrypted token = " + encryptedToken)
+
+    // Decrypt the token via server with retry logic
+    val decryptedTokenAndSignature = withRetry(
+      maxAttempts = 3,
+      initialDelayMs = 1000L,
+      operationName = "decryptIntegrityToken",
+      shouldRetry = { it is AppAttestException && it.retryable }
+    ) {
+      decryptIntegrityToken(encryptedToken, certificateChain)
+    }
+    val decryptedTokenB64 = Base64.encodeToString(decryptedTokenAndSignature.toString().toByteArray(), Base64.NO_WRAP)
+    Log.d(TAG, "Decrypted token = " + decryptedTokenAndSignature)
+
+    // Parse the JWT token to extract information
+    val (appId, environment) = getAppIdAndEnvironment(decryptedTokenAndSignature.get("decryptedToken").asJsonObject)
+
+    // Create comprehensive attestation response
+    return createAttestationResponse(
+      keyId = keyId,
+      playIntegrityToken = decryptedTokenB64,
+      keyAttestationData = keyAttestationData,
+      signature = signatureB64,
+      clientDataHashB64 = clientDataHashB64,
+      appId = appId,
+      environment = environment
+    )
+  }
+
+  // Makes a hardware-backed key carrying an attestation challenge, StrongBox first
+  private fun generateAttestedKey(): String {
+    val keyId = UUID.randomUUID().toString()
+    val keyAlias = keyAliasPrefix + keyId
+
+    // Try to generate key with StrongBox first if available
+    var keyGenerated = false
+    var lastException: Exception? = null
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && isStrongBoxAvailable()) {
+      try {
+        generateKeyWithParameters(keyAlias, keyId, true)
+        keyGenerated = true
+        Log.d(TAG, "Generated StrongBox-backed key with alias: $keyAlias")
+      } catch (e: Exception) {
+        Log.w(TAG, "Failed to generate StrongBox key, falling back to TEE: ${e.javaClass.simpleName} - ${e.message}", e)
+        lastException = e
+      }
+    }
+
+    // Fallback to TEE (Trusted Execution Environment) without StrongBox
+    if (!keyGenerated) {
+      try {
+        generateKeyWithParameters(keyAlias, keyId, false)
+        keyGenerated = true
+        Log.d(TAG, "Generated TEE-backed key (no StrongBox) with alias: $keyAlias")
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to generate TEE key: ${e.javaClass.simpleName} - ${e.message}", e)
+        lastException = e
+      }
+    }
+
+    if (keyGenerated) return keyId
+
+    val errorDetails = buildString {
+      append("Failed to generate key")
+      lastException?.let {
+        append(": ${it.javaClass.simpleName}")
+        if (it.message != null) {
+          append(" - ${it.message}")
+        }
+        // Add device info for debugging
+        append(" [Device: ${Build.MANUFACTURER} ${Build.MODEL}, ")
+        append("Android ${Build.VERSION.RELEASE}, ")
+        append("SDK ${Build.VERSION.SDK_INT}]")
+      }
+    }
+    Log.e(TAG, errorDetails, lastException)
+    throw AppAttestException(errorDetails, "APPATTEST_KEY_GENERATION_FAILED")
   }
 
   private fun generateKeyWithParameters(keyAlias: String, keyId: String, useStrongBox: Boolean): KeyPair {
@@ -263,6 +411,10 @@ class AppAttestModule : Module() {
       }
     }
 
+    OnDestroy {
+      moduleScope.cancel()
+    }
+
     AsyncFunction("isSupported") { promise: Promise ->
       try {
         val context = appContext.reactContext ?: throw AppAttestException("React context is null")
@@ -279,60 +431,25 @@ class AppAttestModule : Module() {
     }
 
     AsyncFunction("generateKey") { promise: Promise ->
-      try {
-        val keyId = UUID.randomUUID().toString()
-        val keyAlias = keyAliasPrefix + keyId
-
-        // Try to generate key with StrongBox first if available
-        var keyGenerated = false
-        var lastException: Exception? = null
-        
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && isStrongBoxAvailable()) {
-          try {
-            generateKeyWithParameters(keyAlias, keyId, true)
-            keyGenerated = true
-            Log.d(TAG, "Generated StrongBox-backed key with alias: $keyAlias")
-          } catch (e: Exception) {
-            Log.w(TAG, "Failed to generate StrongBox key, falling back to TEE: ${e.javaClass.simpleName} - ${e.message}", e)
-            lastException = e
-          }
-        }
-        
-        // Fallback to TEE (Trusted Execution Environment) without StrongBox
-        if (!keyGenerated) {
-          try {
-            generateKeyWithParameters(keyAlias, keyId, false)
-            keyGenerated = true
-            Log.d(TAG, "Generated TEE-backed key (no StrongBox) with alias: $keyAlias")
-          } catch (e: Exception) {
-            Log.e(TAG, "Failed to generate TEE key: ${e.javaClass.simpleName} - ${e.message}", e)
-            lastException = e
-          }
-        }
-        
-        if (keyGenerated) {
+      moduleScope.launch {
+        try {
+          val keyId = awaitAtMost(KEY_GENERATION_TIMEOUT_MS) { generateAttestedKey() }
           promise.resolve(keyId)
-        } else {
-          val errorDetails = buildString {
-            append("Failed to generate key")
-            lastException?.let {
-              append(": ${it.javaClass.simpleName}")
-              if (it.message != null) {
-                append(" - ${it.message}")
-              }
-              // Add device info for debugging
-              append(" [Device: ${Build.MANUFACTURER} ${Build.MODEL}, ")
-              append("Android ${Build.VERSION.RELEASE}, ")
-              append("SDK ${Build.VERSION.SDK_INT}]")
-            }
-          }
-          Log.e(TAG, errorDetails, lastException)
-          promise.reject(AppAttestException(errorDetails))
+        } catch (e: CancellationException) {
+          Log.e(TAG, "generateKey did not finish within ${KEY_GENERATION_TIMEOUT_MS}ms", e)
+          promise.reject(
+            AppAttestException(
+              "Generating the key did not finish within ${KEY_GENERATION_TIMEOUT_MS / 1000}s",
+              "APPATTEST_TIMEOUT"
+            )
+          )
+        } catch (e: CodedException) {
+          promise.reject(e)
+        } catch (e: Exception) {
+          val errorMsg = "Unexpected error in generateKey: ${e.javaClass.simpleName} - ${e.message}"
+          Log.e(TAG, errorMsg, e)
+          promise.reject(AppAttestException(errorMsg))
         }
-      } catch (e: Exception) {
-        val errorMsg = "Unexpected error in generateKey: ${e.javaClass.simpleName} - ${e.message}"
-        Log.e(TAG, errorMsg, e)
-        promise.reject(AppAttestException(errorMsg))
       }
     }
 
@@ -529,19 +646,34 @@ class AppAttestModule : Module() {
 
   private suspend fun requestIntegrityToken(nonce: String): String {
     return withContext(Dispatchers.IO) {
-      suspendCancellableCoroutine { continuation ->
-        val integrityTokenRequest = IntegrityTokenRequest.builder()
-          .setNonce(nonce)
-          .build()
+      try {
+        // Play Integrity gives no timeout of its own, and a request that never calls back would hang the scan
+        withTimeout(INTEGRITY_TOKEN_TIMEOUT_MS) {
+          suspendCancellableCoroutine { continuation ->
+            val integrityTokenRequest = IntegrityTokenRequest.builder()
+              .setNonce(nonce)
+              .build()
 
-        integrityManager?.requestIntegrityToken(integrityTokenRequest)
-          ?.addOnSuccessListener { response ->
-            continuation.resume(response.token())
+            integrityManager?.requestIntegrityToken(integrityTokenRequest)
+              ?.addOnSuccessListener { response ->
+                continuation.resume(response.token())
+              }
+              ?.addOnFailureListener { e ->
+                continuation.resumeWithException(integrityException(e))
+              }
+              ?: continuation.resumeWithException(
+                AppAttestException("IntegrityManager not initialized", "APPATTEST_INTEGRITY_NOT_INITIALIZED")
+              )
           }
-          ?.addOnFailureListener { e ->
-            continuation.resumeWithException(AppAttestException("Failed to get integrity token: ${e.message}"))
-          }
-          ?: continuation.resumeWithException(AppAttestException("IntegrityManager not initialized"))
+        }
+      } catch (e: TimeoutCancellationException) {
+        // An outer cancellation is not this request's timeout, so it is passed on as is
+        coroutineContext.ensureActive()
+        throw AppAttestException(
+          "Play Integrity token request timed out after ${INTEGRITY_TOKEN_TIMEOUT_MS / 1000}s",
+          "APPATTEST_INTEGRITY_TIMEOUT",
+          true
+        )
       }
     }
   }
@@ -605,11 +737,19 @@ class AppAttestModule : Module() {
           result
         } else {
           val errorResponse = connection.errorStream?.bufferedReader()?.use { it.readText() }
-          throw AppAttestException("Server returned error $responseCode: $errorResponse")
+          // A 4xx means the server rejected this token, so sending it again cannot help
+          throw AppAttestException(
+            "Server returned error $responseCode: $errorResponse",
+            "APPATTEST_DECRYPT_HTTP_$responseCode",
+            responseCode >= 500
+          )
         }
+      } catch (e: AppAttestException) {
+        Log.e(TAG, "Failed to decrypt integrity token", e)
+        throw e
       } catch (e: Exception) {
         Log.e(TAG, "Failed to decrypt integrity token", e)
-        throw AppAttestException("Failed to decrypt integrity token: ${e.message}")
+        throw AppAttestException("Failed to decrypt integrity token: ${e.message}", "APPATTEST_DECRYPT_FAILED", true)
       }
     }
   }
@@ -617,7 +757,7 @@ class AppAttestModule : Module() {
   private fun getAppIdAndEnvironment(json: JsonObject): Pair<String, String> {
     try {
       val appId = json.getAsJsonObject("appIntegrity")?.get("packageName")?.asString
-        ?: throw AppAttestException("Package name not found in token")
+        ?: throw AppAttestException("Package name not found in token", "APPATTEST_TOKEN_PARSE_FAILED")
 
       val appRecognitionVerdict = json.getAsJsonObject("appIntegrity")?.get("appRecognitionVerdict")?.asString
       val deviceRecognitionVerdict = json.getAsJsonObject("deviceIntegrity")?.getAsJsonArray("deviceRecognitionVerdict")
@@ -632,7 +772,7 @@ class AppAttestModule : Module() {
       return Pair(appId, environment)
     } catch (e: Exception) {
       Log.e(TAG, "Failed to parse integrity token", e)
-      throw AppAttestException("Failed to parse token: ${e.message}")
+      throw AppAttestException("Failed to parse token: ${e.message}", "APPATTEST_TOKEN_PARSE_FAILED")
     }
   }
 

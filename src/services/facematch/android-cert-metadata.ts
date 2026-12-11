@@ -55,7 +55,16 @@ export interface AndroidCredentialMetadata {
     formatted: string // e.g., "2023-10"
     enforcedBy: "software" | "tee"
   }
+
+  rootOfTrust?: {
+    deviceLocked: boolean
+    verifiedBootState: AndroidVerifiedBootState
+  }
 }
+
+const VERIFIED_BOOT_STATES = ["verified", "self_signed", "unverified", "failed"] as const
+
+export type AndroidVerifiedBootState = (typeof VERIFIED_BOOT_STATES)[number]
 
 /**
  * Represents signature algorithm information for certificates
@@ -191,7 +200,7 @@ function parseAuthorizationList(authList: any): any {
         parsed.origin = parseInteger(item)
         break
       case 704: // rootOfTrust
-        parsed.rootOfTrust = item.valueBlock.value[0] // Raw sequence
+        parsed.rootOfTrust = parseRootOfTrust(item.valueBlock.value[0])
         break
       case 705: // osVersion
         parsed.osVersion = parseInteger(item)
@@ -220,6 +229,16 @@ function parseAuthorizationList(authList: any): any {
   })
 
   return parsed
+}
+
+// RootOfTrust ::= SEQUENCE { verifiedBootKey, deviceLocked BOOLEAN, verifiedBootState ENUMERATED, ... }
+function parseRootOfTrust(sequence: any): AndroidCredentialMetadata["rootOfTrust"] {
+  const fields = sequence?.valueBlock?.value
+  if (!fields || fields.length < 3) return undefined
+  const deviceLocked = fields[1]?.valueBlock?.value
+  const bootState = VERIFIED_BOOT_STATES[fields[2]?.valueBlock?.valueDec]
+  if (typeof deviceLocked !== "boolean" || !bootState) return undefined
+  return { deviceLocked, verifiedBootState: bootState }
 }
 
 /**
@@ -420,6 +439,10 @@ export function extractAndroidCredentialMetadata(certDer: Uint8Array): AndroidCr
         name: getKeyOriginName(parsed.softwareEnforced.origin),
         enforcedBy: "software",
       }
+    }
+
+    if (parsed.teeEnforced.rootOfTrust) {
+      metadata.rootOfTrust = parsed.teeEnforced.rootOfTrust
     }
 
     // Extract OS version
@@ -681,43 +704,4 @@ export function displayAndroidCertificateMetadata(
       console.log(`    Curve: ${info.publicKeyAlgorithm.curve}`)
     }
   })
-}
-
-/**
- * Example usage with AttestationContainer from facematch
- */
-export async function extractAndroidAttestationMetadata(attestationContainer: {
-  attestation: Uint8Array
-  client_data: Uint8Array
-}): Promise<{
-  credentialMetadata: AndroidCredentialMetadata
-  intermediateCertsInfo: CertificateSignatureInfo[]
-}> {
-  // Parse the attestation (assuming it's Android format)
-  const attestationStr = Buffer.from(attestationContainer.attestation).toString("utf-8")
-  const attestationData = JSON.parse(attestationStr)
-
-  if (!attestationData.keyAttestation?.certificates) {
-    throw new Error("No certificates found in Android attestation")
-  }
-
-  const certificates = attestationData.keyAttestation.certificates.map((certB64: string) =>
-    Buffer.from(certB64, "base64"),
-  )
-
-  // Extract metadata from credential certificate (first certificate)
-  const credentialCert = certificates[0]
-  const credentialMetadata = extractAndroidCredentialMetadata(credentialCert)
-
-  // Extract signature info from intermediate certificates
-  // Skip first (credential) and last (root) certificates
-  const intermediateCerts = certificates.slice(1, -1)
-  const intermediateCertsInfo = intermediateCerts.map((cert: Uint8Array) =>
-    extractCertificateSignatureInfo(cert),
-  )
-
-  return {
-    credentialMetadata,
-    intermediateCertsInfo,
-  }
 }

@@ -2,27 +2,17 @@ package app.zkpassport.zkpassport.mrzscan
 
 import android.app.ActivityManager
 import android.content.Context
-import android.graphics.Bitmap
 import android.util.Log
-import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /**
- * Singleton manager for TesseractOcrEngine pool with adaptive sizing based on available memory.
- * Uses multiple engine instances for parallel OCR processing to improve performance.
+ * Singleton manager for the TesseractOcrEngine pool. The pool holds one engine, because one frame
+ * is read at a time.
  */
 object TesseractEngineManager {
     private const val TAG = "TesseractEngineManager"
-    
-    // Memory thresholds for pool sizing (in bytes)
-    private const val MEMORY_THRESHOLD_4_ENGINES = 400_000_000L  // 400MB
-    private const val MEMORY_THRESHOLD_3_ENGINES = 200_000_000L  // 200MB
-    private const val MEMORY_THRESHOLD_2_ENGINES = 100_000_000L  // 100MB
-    
-    // Estimated memory per Tesseract engine instance (conservative estimate)
-    private const val ESTIMATED_MEMORY_PER_ENGINE = 80_000_000L  // 80MB
     
     private fun debug(message: String) {
         if (MRZScanConfig.enableDebugLogging) {
@@ -80,34 +70,6 @@ object TesseractEngineManager {
     }
     
     /**
-     * Calculate optimal pool size based on available memory and config settings
-     */
-    private fun calculateOptimalPoolSize(availableMemory: Long): Int {
-        // If parallel OCR is disabled, always use single engine
-        if (!MRZScanConfig.enableParallelOCR) {
-            info("Parallel OCR disabled, using single engine")
-            return 1
-        }
-        
-        val memoryBasedSize = when {
-            availableMemory > MEMORY_THRESHOLD_4_ENGINES -> 4
-            availableMemory > MEMORY_THRESHOLD_3_ENGINES -> 3
-            availableMemory > MEMORY_THRESHOLD_2_ENGINES -> 2
-            else -> 1
-        }
-        
-        // Respect min and max pool size from config
-        val poolSize = memoryBasedSize.coerceIn(
-            MRZScanConfig.minOcrPoolSize,
-            MRZScanConfig.maxOcrPoolSize
-        )
-        
-        info("Memory-based pool sizing: ${availableMemory / 1_000_000}MB available -> " +
-             "$memoryBasedSize engines (capped to $poolSize by config)")
-        return poolSize
-    }
-    
-    /**
      * Log detailed memory usage
      */
     private fun logMemoryUsage(prefix: String, context: Context) {
@@ -136,10 +98,8 @@ object TesseractEngineManager {
             if (!isInitialized || enginePool.isEmpty()) {
                 logMemoryUsage("Before engine pool initialization", context)
                 
-                val memInfo = getMemoryInfo(context)
-                val optimalPoolSize = calculateOptimalPoolSize(memInfo.availableMemory)
-                
-                if (!initializePool(context, optimalPoolSize)) {
+                // One frame is read at a time, so more engines would only cost start-up time and memory
+                if (!initializePool(context, 1)) {
                     Log.e(TAG, "Failed to initialize engine pool")
                     return null
                 }

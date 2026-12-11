@@ -14,6 +14,8 @@ public enum NFCViewDisplayMessage {
     case retryingConnection(Int, Int) // (currentAttempt, maxAttempts)
     /// Tag was successfully reconnected after connection loss
     case tagReconnected
+    /// A new session continuing a read that iOS cut short
+    case continuingScan
 }
 
 extension String {
@@ -94,6 +96,8 @@ extension NFCViewDisplayMessage {
                 return "Reconnecting... (\(attempt)/\(maxAttempts))".localized(withComment: "Retrying connection")
             case .tagReconnected:
                 return "Reconnected! Continuing scan...".localized(withComment: "Tag reconnected")
+            case .continuingScan:
+                return "Continuing the scan. Hold your phone against your ID.".localized(withComment: "Continuing scan")
         }
     }
     

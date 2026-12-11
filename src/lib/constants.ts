@@ -2,14 +2,17 @@ import { sha256 } from "@noble/hashes/sha2.js"
 import { Binary } from "@zkpassport/utils"
 import { Platform } from "react-native"
 
-export const CIRCUIT_VERSION = "0.20.0"
+export const CIRCUIT_VERSION = "0.23.0"
 
 // TODO: Use this as the default cloud prover endpoint but allow it to be overridden by the service with a param
 export const CLOUD_PROVER_URL = "https://cloud-prover.zkpassport.id"
+// export const CLOUD_PROVER_URL = "http://192.168.0.104:3001"
 
 export const API_URL = "https://api.zkpassport.id/api"
 
 export const DASHBOARD_API_URL = "https://dashboard-api.zkpassport.id"
+
+export const CDN_URL = "https://cdn.zkpassport.id"
 
 export const RPC_URL = `https://eth-mainnet.g.alchemy.com/v2/${process.env.EXPO_PUBLIC_ALCHEMY_API_KEY ?? ""}`
 

@@ -75,7 +75,9 @@ export const PrimaryButton: React.FC<PrimaryButtonProps> = ({
               />
             )}
             {!loading && icon}
-            <Text style={buttonTextStyle}>{text}</Text>
+            <Text style={buttonTextStyle} numberOfLines={1}>
+              {text}
+            </Text>
           </View>
         </View>
       ) : (
@@ -99,7 +101,9 @@ export const PrimaryButton: React.FC<PrimaryButtonProps> = ({
               />
             )}
             {!loading && icon && <View style={styles.iconContainer}>{icon}</View>}
-            <Text style={buttonTextStyle}>{text}</Text>
+            <Text style={buttonTextStyle} numberOfLines={1}>
+              {text}
+            </Text>
           </View>
         </LinearGradient>
       )}
@@ -138,6 +142,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   buttonText: {
+    flexShrink: 1,
     fontSize: 18,
     color: "#000000",
     // fontFamily: "Inter",
@@ -157,7 +162,6 @@ const styles = StyleSheet.create({
     color: "#F3D7A1",
     // fontFamily: "Inter",
     fontWeight: "600",
-    paddingLeft: 10,
     fontSize: 18,
   },
   disabledButton: {

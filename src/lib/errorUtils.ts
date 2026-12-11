@@ -1,7 +1,11 @@
+import type { ErrorInfo } from "react"
+import { Platform } from "react-native"
 import {
   Device_Info,
+  ErrorLog,
   ID_Info,
   ZKPassportError,
+  ErrorType,
   MissingCscaError,
   CloudProverError,
   CloudProverErrorSubType,
@@ -12,18 +16,23 @@ import {
   NFCScanErrorSubType,
   MRZReadError,
   MRZReadErrorSubType,
+  MrzInputMethod,
+  MrzKeyField,
   WebSocketError,
   WebSocketErrorSubType,
   OperationTiming,
 } from "@/types/Error"
 import * as Localization from "expo-localization"
+import type { CameraRuntimeError } from "react-native-vision-camera"
 import { type PassportViewModel, type ProofResult } from "@zkpassport/utils"
 import { Commitments, OuterCircuitInputs } from "@/types"
 import { estimatePassportIssueDate } from "./passport-chip-positions"
 import MrzScanService from "@/services/MrzScanService"
 import { getDocumentType, getIssuingCountryCode } from "./credentials"
 import * as Device from "expo-device"
-import { formatDateDisplay, getVersion } from "."
+import { getDeviceUuid } from "./deviceUuid"
+import { baseSubproofNameToStep, ProofStep } from "./proofSteps"
+import { formatDateDisplay, getRandomBytes, getVersion } from "."
 import { DiskStorageService, StorageService } from "@/services/StorageService"
 
 /**
@@ -36,7 +45,8 @@ export function runSafely<T>(fn: () => T, fallback?: T): T | undefined {
   try {
     return fn()
   } catch (error) {
-    console.error("Error in runSafely: " + error)
+    // A console.error here would itself be sent as a bug report
+    console.warn("Error in runSafely: " + error)
     return fallback
   }
 }
@@ -94,6 +104,36 @@ export function parseError(error: unknown): Error {
   }
 }
 
+// Identifies one error report. The user sees it and we send it with the report, so a
+// screenshot can be matched to the stored report.
+export const newErrorId = (): string => {
+  const hex = Array.from(getRandomBytes(6), (byte) => byte.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase()
+  return `${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8)}`
+}
+
+export const toErrorLog = (error: Error | string, errorInfo?: ErrorInfo | null): ErrorLog => {
+  const { context, errorType, errorSubType } = error as ZKPassportError
+  return {
+    error_id: newErrorId(),
+    success: "false",
+    message: typeof error === "string" ? error : error.message,
+    // An error inside the context would lose its message when sent as JSON
+    context:
+      context?.error_details instanceof Error
+        ? { ...context, error_details: errorToJSON(context.error_details) }
+        : context || undefined,
+    stack: typeof error === "string" ? undefined : error.stack,
+    error_type: errorType as ErrorLog["error_type"],
+    error_subtype: errorSubType as ErrorLog["error_subtype"],
+    component_stack: errorInfo?.componentStack || undefined,
+    operation_timing: context?.timing,
+    id_info: null,
+    device_info: null,
+  }
+}
+
 export const clearProofMemoryCrashData = async (
   storage: StorageService = new DiskStorageService(),
 ) => {
@@ -116,6 +156,8 @@ export const shouldAutoReportError = async (
   hasErrorReportingConsent?: boolean | null,
   storage: StorageService = new DiskStorageService(),
 ) => {
+  // A dev build shows the error instead, and "Send report" still sends it by hand
+  if (__DEV__) return false
   let shouldAutoReport = hasErrorReportingConsent === true
   if (hasErrorReportingConsent === null) {
     try {
@@ -132,7 +174,7 @@ export const shouldAutoReportError = async (
 
 export const getIDMetadata = async (currentPassport?: PassportViewModel, mrz?: string | null) => {
   const redactedSOD = runSafely(() => {
-    if (currentPassport) return currentPassport.sod.getRedactedSOD().toBase64()
+    return currentPassport?.sod?.getRedactedSOD().toBase64()
   })
 
   const issuingDate = runSafely(() => {
@@ -246,13 +288,7 @@ function getIssuingCountryCodeFromMRZ(mrz: string) {
 export const getDeviceMetadata = async (storage: StorageService = new DiskStorageService()) => {
   // Parallelize all async operations
   const [deviceUuid, is_rooted, max_memory_android, side_loading] = await Promise.all([
-    runSafelyAsync(async () => {
-      const uuid = await storage.getItem("deviceUuid")
-      if (!uuid) {
-        console.log("Device UUID not found")
-      }
-      return uuid
-    }),
+    runSafelyAsync(() => getDeviceUuid(storage)),
     runSafelyAsync(Device.isRootedExperimentalAsync),
     runSafelyAsync(Device.getMaxMemoryAsync),
     runSafelyAsync(Device.isSideLoadingEnabledAsync),
@@ -274,7 +310,8 @@ export const getDeviceMetadata = async (storage: StorageService = new DiskStorag
   // e.g. Android: "google", "xiaomi", iOS: "Apple"
   const device_brand = runSafely(() => Device.brand)
   // Name of the OS running on the device. Android: "Android", iOS: "iOS" or "iPadOS"
-  const os_name = runSafely(() => Device.osName)
+  // expo-device gives a build fingerprint instead on some Android phones
+  const os_name = runSafely(() => (Platform.OS === "android" ? "Android" : Device.osName))
   // Human-readable OS version string
   // e.g. Android: "4.0.3", iOS: "12.3.1" (Note: May not always contain three numbers separated by dots)
   const os_version = runSafely(() => Device.osVersion)
@@ -341,24 +378,33 @@ export const getAllMetadata = async (currentPassport?: PassportViewModel, mrz?: 
   }
 }
 
+/**
+ * The vkey hashes and public inputs of an outer circuit's subproofs, for an error report: the
+ * chip proofs for a chip ID, the attested ID proof for a camera-read one
+ */
 export const getVkeysAndPublicInputs = (outerCircuitInputs: OuterCircuitInputs): Commitments => {
-  const allVkeysHashes = {
-    csc_to_dsc_proof: outerCircuitInputs.csc_to_dsc_proof.key_hash,
-    dsc_to_id_data_proof: outerCircuitInputs.dsc_to_id_data_proof.key_hash,
-    integrity_check_proof: outerCircuitInputs.integrity_check_proof.key_hash,
-    disclosure_proofs: outerCircuitInputs.disclosure_proofs.map((proof) => proof.key_hash),
-  }
-
-  const allPublicInputs = {
-    csc_to_dsc_proof: outerCircuitInputs.csc_to_dsc_proof.public_inputs,
-    dsc_to_id_data_proof: outerCircuitInputs.dsc_to_id_data_proof.public_inputs,
-    integrity_check_proof: outerCircuitInputs.integrity_check_proof.public_inputs,
-    disclosure_proofs: outerCircuitInputs.disclosure_proofs.map((proof) => proof.public_inputs),
-  }
-
+  const {
+    csc_to_dsc_proof,
+    dsc_to_id_data_proof,
+    integrity_check_proof,
+    attested_id_proof,
+    disclosure_proofs,
+  } = outerCircuitInputs
   return {
-    vkeys: allVkeysHashes,
-    publicInputs: allPublicInputs,
+    vkeys: {
+      csc_to_dsc_proof: csc_to_dsc_proof?.key_hash,
+      dsc_to_id_data_proof: dsc_to_id_data_proof?.key_hash,
+      integrity_check_proof: integrity_check_proof?.key_hash,
+      attested_id_proof: attested_id_proof?.key_hash,
+      disclosure_proofs: (disclosure_proofs ?? []).map((proof) => proof.key_hash),
+    },
+    publicInputs: {
+      csc_to_dsc_proof: csc_to_dsc_proof?.public_inputs,
+      dsc_to_id_data_proof: dsc_to_id_data_proof?.public_inputs,
+      integrity_check_proof: integrity_check_proof?.public_inputs,
+      attested_id_proof: attested_id_proof?.public_inputs,
+      disclosure_proofs: (disclosure_proofs ?? []).map((proof) => proof.public_inputs),
+    },
   }
 }
 
@@ -376,12 +422,13 @@ export function createBaseSubproofError(
   const failedCircuit = currentCircuit || "unknown"
 
   // Determine which subproof failed based on current circuit
+  const failedStep = baseSubproofNameToStep(currentCircuit)
   let failedSubproofName = "unknown"
-  if (currentCircuit?.includes("sig_check_dsc")) {
+  if (failedStep === ProofStep.Dsc) {
     failedSubproofName = "DSC Circuit"
-  } else if (currentCircuit?.includes("sig_check_id_data")) {
+  } else if (failedStep === ProofStep.IdData) {
     failedSubproofName = "ID Data Circuit"
-  } else if (currentCircuit?.includes("data_check_integrity")) {
+  } else if (failedStep === ProofStep.Integrity) {
     failedSubproofName = "Integrity Check Circuit"
   }
 
@@ -455,39 +502,52 @@ export enum UnsupportedPassportEnum {
  */
 export function createMRZReadError(
   mrz: string | null,
-  isCheckSumError: boolean = false,
   wasManuallyEntered: boolean = false,
   documentType?: string | undefined,
   countryCode?: string | undefined,
   timing?: OperationTiming,
 ): MRZReadError {
-  let checksumErrors: string[] = []
-
   // Determine error subtype
   let errorSubType = MRZReadErrorSubType.SCAN_FAILED
-  if (isCheckSumError) {
-    errorSubType = MRZReadErrorSubType.CHECKSUM_ERROR
-    checksumErrors.push("Invalid MRZ checksum")
-  } else if (wasManuallyEntered) {
+  if (wasManuallyEntered) {
     errorSubType = MRZReadErrorSubType.MANUAL_ENTRY_FAILED
   } else if (mrz && mrz.length > 0) {
     errorSubType = MRZReadErrorSubType.PARSING_ERROR
   }
 
-  const message = isCheckSumError
-    ? "MRZ checksum validation failed"
-    : wasManuallyEntered
-      ? "Manual MRZ entry failed"
-      : "Failed to read MRZ from camera"
+  const message = wasManuallyEntered ? "Manual MRZ entry failed" : "Failed to read MRZ from camera"
 
   console.log("Creating MRZ read error:", message)
   return new MRZReadError(message, errorSubType, {
     input_method: wasManuallyEntered ? "manual" : "camera",
     document_type: documentType,
     document_country: countryCode,
-    checksum_errors: checksumErrors,
     operation_timing: timing,
   })
+}
+
+export function createKeyRefusedError(details: {
+  inputMethod: MrzInputMethod
+  editedFields: MrzKeyField[]
+  documentType?: string
+  keysTried?: number
+  errorClass?: string
+  phase?: string
+  timing?: OperationTiming
+}): MRZReadError {
+  return new MRZReadError(
+    "The chip refused the key from the MRZ",
+    MRZReadErrorSubType.KEY_REFUSED_BY_CHIP,
+    {
+      input_method: details.inputMethod,
+      edited_fields: details.editedFields,
+      document_type: details.documentType,
+      keys_tried: details.keysTried ?? 1,
+      error_class: details.errorClass,
+      phase: details.phase,
+      operation_timing: details.timing,
+    },
+  )
 }
 
 /**
@@ -613,6 +673,21 @@ export function getCloudProverErrorSubType(error: unknown): CloudProverErrorSubT
   return errorSubType
 }
 
+// The camera library retries these itself. Its types miss "session/recoverable-error", which Android sends.
+const SELF_RECOVERING_CAMERA_ERRORS: (CameraRuntimeError["code"] | "session/recoverable-error")[] =
+  ["device/camera-already-in-use", "system/max-cameras-in-use", "session/recoverable-error"]
+
+export const isSelfRecoveringCameraError = (error: CameraRuntimeError) =>
+  SELF_RECOVERING_CAMERA_ERRORS.includes(error.code)
+
+/** A camera failure as a typed report. The user sees the camera library's own message. */
+export function createCameraError(error: CameraRuntimeError, screen: string): ZKPassportError {
+  return new ZKPassportError(error.message, ErrorType.CAMERA_ERROR, error.code, {
+    screen,
+    error_details: error.cause?.message,
+  })
+}
+
 /**
  * Creates a structured CloudProverError
  */
@@ -660,7 +735,7 @@ export function createWebSocketError(
     errorSubType,
     {
       domain: domain ?? "",
-      error_details: errorToJSON(errorDetails),
+      error_details: errorDetails instanceof Error ? errorToJSON(errorDetails) : errorDetails,
     },
     { showUser: options?.showUser ?? true },
   )

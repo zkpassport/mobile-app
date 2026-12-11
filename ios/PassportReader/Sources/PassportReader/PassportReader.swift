@@ -45,6 +45,33 @@ public class PassportReader : NSObject {
     private var sessionRestartCount: Int = 0
     /// Maximum number of restarts allowed before giving up
     private let maxSessionRestarts: Int = 3
+
+    // MARK: - Diagnostics for a failed read
+    /// The system's NFC error code when the session ended with one (201 is the 60 second session limit)
+    public private(set) var lastNFCErrorCode: Int?
+    /// Each failed data group read, as "DG2:UnknownImageFormat"
+    public private(set) var readFailures: [String] = []
+    private var sessionStartedAt: Date?
+
+    // MARK: - Continuing after iOS ends a session
+    /// The polling option the current session was opened with, to open a new one the same way
+    private var pollingOption: NFCTagReaderSession.PollingOption = .iso14443
+    /// The start of each data group read on a connection that was lost, to continue from
+    private var partialReads: [DataGroupId: [UInt8]] = [:]
+    /// A session this reader opened to continue a read, that hasn't found the chip yet
+    private var openingNewSession = false
+    /// Times iOS refused to open that session as still busy with the last one
+    private var busyRetries = 0
+    private let maxBusyRetries = 3
+    /// Called with true while the reader opens a new session to continue a read iOS cut short (the
+    /// system sheet is gone meanwhile), and false once that session finds the chip
+    public var onContinuingScan: ((Bool) -> Void)?
+    /// When a scan stopped partway with data read: a scan of the same ID soon after continues from it
+    private var progressKeptAt: Date?
+    /// Milliseconds since the NFC session began
+    public var sessionElapsedMs: Int? {
+        sessionStartedAt.map { Int(Date().timeIntervalSince($0) * 1000) }
+    }
     /// Original data groups requested (for reset on restart)
     private var originalDataGroupsToRead: [DataGroupId] = []
     /// Flag to indicate if we should restart polling on next error
@@ -266,6 +293,37 @@ public class PassportReader : NSObject {
         dataAmountToReadOverride = amount
     }
     
+    /// Waits for the read to finish. When iOS ends the session partway (it gives no way to reconnect
+    /// on a dead session), opens a new one: what was read is kept, so the scan continues from there
+    private func awaitRead() async throws -> NFCPassportModel {
+        while true {
+            do {
+                let model = try await withCheckedThrowingContinuation({ (continuation: NFCCheckedContinuation) in
+                    self.nfcContinuation = continuation
+                })
+                partialReads = [:]
+                return model
+            } catch PassportReaderError.SessionRestartNeeded {
+                Log.info("awaitRead: opening a new session (restart \(sessionRestartCount)/\(maxSessionRestarts), busy retry \(busyRetries)/\(maxBusyRetries))")
+                onContinuingScan?(true)
+                // Let the old sheet close first: iOS refuses a new session while it's still on screen
+                // (203, system resource unavailable). 5 seconds, as the PACE retry waits; less when retrying
+                try? await Task.sleep(nanoseconds: busyRetries == 0 ? 5_000_000_000 : 2_000_000_000)
+                openingNewSession = true
+                guard let session = NFCTagReaderSession(pollingOption: pollingOption, delegate: self, queue: nil) else {
+                    throw PassportReaderError.ConnectionError
+                }
+                readerSession = session
+                updateReaderSessionMessage(alertMessage: NFCViewDisplayMessage.continuingScan)
+                session.begin()
+            } catch {
+                // Keep what was read for the user's next try
+                if !cachedDataGroupIds.isEmpty || !partialReads.isEmpty { progressKeptAt = Date() }
+                throw error
+            }
+        }
+    }
+
     public func readPassport( mrzKey : String, tags : [DataGroupId] = [], skipSecureElements : Bool = true, skipCA : Bool = true, skipPACE : Bool = false, isPacePolling : Bool = false, customDisplayMessage : ((NFCViewDisplayMessage) -> String?)? = nil) async throws -> NFCPassportModel {
         
         // IMPORTANT: Clean up any existing session before starting a new one to prevent
@@ -285,7 +343,18 @@ public class PassportReader : NSObject {
         // Always ensure haptic feedback is stopped at the start of a new scan
         stopHapticFeedback()
         
-        self.passport = NFCPassportModel()
+        // A scan of the same ID soon after one that stopped partway (iOS ended its session, say, and
+        // wouldn't open another yet) continues from what that one read. Every data group is still
+        // checked against the SOD's hashes afterwards
+        let continuing = mrzKey == self.mrzKey
+            && progressKeptAt.map { Date().timeIntervalSince($0) < 300 } == true
+            && (!cachedDataGroupIds.isEmpty || !partialReads.isEmpty)
+        progressKeptAt = nil
+        if continuing {
+            Log.info("readPassport: continuing the last scan - \(cachedDataGroupIds.count) data groups read, \(partialReads.values.map(\.count).reduce(0, +)) bytes of a partial one")
+        } else {
+            self.passport = NFCPassportModel()
+        }
         self.mrzKey = mrzKey
         self.skipCA = skipCA
         self.skipPACE = skipPACE
@@ -303,10 +372,17 @@ public class PassportReader : NSObject {
         
         // Reset session restart tracking for new scan
         self.sessionRestartCount = 0
+        self.lastNFCErrorCode = nil
+        self.readFailures = []
+        if !continuing { self.partialReads = [:] }
+        self.openingNewSession = false
+        self.busyRetries = 0
+        // From the start of the scan: the session can begin on more than one path
+        self.sessionStartedAt = Date()
         self.shouldRestartPollingOnError = true
         
         // Reset data group caching for new scan
-        self.cachedDataGroupIds.removeAll()
+        if !continuing { self.cachedDataGroupIds.removeAll() }
         self.cachedPassportModel = nil
         
         // If no tags specified, read all
@@ -328,7 +404,8 @@ public class PassportReader : NSObject {
             if #available(iOS 16, *) {
                 if skipPACE {
                     print("Skipping PACE")
-                    readerSession = NFCTagReaderSession(pollingOption: .iso14443, delegate: self, queue: nil)
+                    pollingOption = .iso14443
+                    readerSession = NFCTagReaderSession(pollingOption: pollingOption, delegate: self, queue: nil)
                     
                     // Check if session creation failed - this can indicate NFC system failure
                     guard readerSession != nil else {
@@ -340,7 +417,8 @@ public class PassportReader : NSObject {
                     // Try to read with iso14443 (or pace if isPacePolling is true) first
                     // and catch the error if it fails so we can try with pace option 
                     // before considering the error as an actual failure
-                    readerSession = NFCTagReaderSession(pollingOption: isPacePolling ? .pace : .iso14443, delegate: self, queue: nil)
+                    pollingOption = isPacePolling ? .pace : .iso14443
+                    readerSession = NFCTagReaderSession(pollingOption: pollingOption, delegate: self, queue: nil)
                     
                     // Check if session creation failed - this can indicate NFC system failure
                     guard readerSession != nil else {
@@ -351,9 +429,7 @@ public class PassportReader : NSObject {
                     self.updateReaderSessionMessage( alertMessage: NFCViewDisplayMessage.requestPresentPassport )
                     readerSession?.begin()
                     do {
-                        return try await withCheckedThrowingContinuation({ (continuation: NFCCheckedContinuation) in
-                            self.nfcContinuation = continuation
-                        })
+                        return try await awaitRead()
                     } catch let error as PassportReaderError {
                         // Check if it's a File Not Found error (sw1: 0x6A, sw2: 0x82)
                         if case .ResponseError(_, let sw1, let sw2) = error, sw1 == 0x6A, sw2 == 0x82 {
@@ -366,7 +442,8 @@ public class PassportReader : NSObject {
                             nfcContinuation = nil
                             // Wait for 5 seconds before trying again, so the previous modal is dismissed
                             try? await Task.sleep(nanoseconds: 5_000_000_000)
-                            readerSession = NFCTagReaderSession(pollingOption: .pace, delegate: self, queue: nil)
+                            pollingOption = .pace
+                            readerSession = NFCTagReaderSession(pollingOption: pollingOption, delegate: self, queue: nil)
                             
                             // Check if retry session creation failed
                             guard readerSession != nil else {
@@ -376,16 +453,15 @@ public class PassportReader : NSObject {
                             
                             self.updateReaderSessionMessage( alertMessage: NFCViewDisplayMessage.requestPresentPassportAgain )
                             readerSession?.begin()
-                            return try await withCheckedThrowingContinuation({ (continuation: NFCCheckedContinuation) in
-                                self.nfcContinuation = continuation
-                            })
+                            return try await awaitRead()
                         }
                         throw error
                     }
                 }
             } else {
                 print("Using iso14443")
-                readerSession = NFCTagReaderSession(pollingOption: .iso14443, delegate: self, queue: nil)
+                pollingOption = .iso14443
+                readerSession = NFCTagReaderSession(pollingOption: pollingOption, delegate: self, queue: nil)
                 
                 // Check if session creation failed - this can indicate NFC system failure
                 guard readerSession != nil else {
@@ -399,9 +475,7 @@ public class PassportReader : NSObject {
             readerSession?.begin()
         }
         
-        return try await withCheckedThrowingContinuation({ (continuation: NFCCheckedContinuation) in
-            self.nfcContinuation = continuation
-        })
+        return try await awaitRead()
     }
 }
 
@@ -418,7 +492,13 @@ extension PassportReader : NFCTagReaderSessionDelegate {
         // If necessary, you may handle the error. Note session is no longer valid.
         // You must create a new session to restart RF polling.
         Log.debug( "tagReaderSession:didInvalidateWithError - \(error.localizedDescription)" )
-        
+
+        // A session this reader already replaced: the current one is not affected
+        if let current = self.readerSession, current !== session {
+            Log.debug( "tagReaderSession:didInvalidateWithError - an earlier session, ignoring" )
+            return
+        }
+
         // Stop haptic feedback when session ends
         self.stopHapticFeedback()
         
@@ -434,7 +514,8 @@ extension PassportReader : NFCTagReaderSessionDelegate {
         } else {
             var userError: PassportReaderError = PassportReaderError.UnexpectedError
             if let readerError = error as? NFCReaderError {
-                Log.error( "tagReaderSession:didInvalidateWithError - Got NFCReaderError - code: \(readerError.code.rawValue), description: \(readerError.localizedDescription)" )
+                self.lastNFCErrorCode = readerError.code.rawValue
+                Log.error( "tagReaderSession:didInvalidateWithError - Got NFCReaderError - code: \(readerError.code.rawValue), description: \(readerError.localizedDescription), session ran \(self.sessionElapsedMs ?? -1)ms, failed reads: \(self.readFailures)" )
                 switch (readerError.code) {
                 case NFCReaderError.readerSessionInvalidationErrorUserCanceled:
                     Log.error( "     - User cancelled session" )
@@ -448,6 +529,10 @@ extension PassportReader : NFCTagReaderSessionDelegate {
                     userError = PassportReaderError.ConnectionError
                 case NFCReaderError.readerTransceiveErrorTagResponseError:
                     Log.error( "     - Tag response error" )
+                    userError = PassportReaderError.ConnectionError
+                case NFCReaderError.readerSessionInvalidationErrorSessionTerminatedUnexpectedly:
+                    // iOS ended the session itself, usually as the chip lost power or contact partway
+                    Log.error( "     - Session terminated unexpectedly" )
                     userError = PassportReaderError.ConnectionError
                 case NFCReaderError.readerSessionInvalidationErrorFirstNDEFTagRead:
                     Log.error( "     - First NDEF tag read error" )
@@ -471,6 +556,36 @@ extension PassportReader : NFCTagReaderSessionDelegate {
                 if errorDesc.contains("system") || errorDesc.contains("unavailable") || errorDesc.contains("internal") || errorDesc.contains("busy") {
                     Log.error( "     - Possible NFC system failure detected" )
                     userError = PassportReaderError.NFCSystemFailure("NFC system error: \(error.localizedDescription). Please restart your device and try again.")
+                }
+            }
+            // iOS refused the session opened to continue, as still busy with the last one: try again shortly
+            if let readerError = error as? NFCReaderError, nfcContinuation != nil, openingNewSession,
+               readerError.code == .readerSessionInvalidationErrorSystemIsBusy, busyRetries < maxBusyRetries {
+                busyRetries += 1
+                nfcContinuation?.resume(throwing: PassportReaderError.SessionRestartNeeded)
+                nfcContinuation = nil
+                return
+            }
+            if let readerError = error as? NFCReaderError, openingNewSession,
+               readerError.code == .readerSessionInvalidationErrorSystemIsBusy {
+                // Not Wi-Fi: iOS wouldn't open the session that continues the read. Trying again continues it
+                userError = PassportReaderError.ConnectionError
+            }
+            openingNewSession = false
+
+            // When iOS ended the session partway (or its 60 seconds ran out with the read under way),
+            // open a new one that continues from what was read, rather than failing the scan
+            if let readerError = error as? NFCReaderError, nfcContinuation != nil,
+               sessionRestartCount < maxSessionRestarts, shouldRestartPollingOnError {
+                let madeProgress = !cachedDataGroupIds.isEmpty || !partialReads.isEmpty
+                let ended = readerError.code == .readerSessionInvalidationErrorSessionTerminatedUnexpectedly
+                    || (readerError.code == .readerSessionInvalidationErrorSessionTimeout && madeProgress)
+                if ended {
+                    sessionRestartCount += 1
+                    resetStateForRestart()
+                    nfcContinuation?.resume(throwing: PassportReaderError.SessionRestartNeeded)
+                    nfcContinuation = nil
+                    return
                 }
             }
             nfcContinuation?.resume(throwing: userError)
@@ -504,6 +619,10 @@ extension PassportReader : NFCTagReaderSessionDelegate {
         Task { [passportTag] in
             do {
                 try await session.connect(to: tag)
+                if self.openingNewSession {
+                    self.openingNewSession = false
+                    self.onContinuingScan?(false)
+                }
                 
                 Log.debug( "tagReaderSession:connected to tag - starting authentication" )
                 
@@ -542,6 +661,15 @@ extension PassportReader : NFCTagReaderSessionDelegate {
             } catch let error as PassportReaderError {
                 Log.error("tagReaderSession:didDetect - PassportReaderError: \(error.value)")
                 self.stopHapticFeedback()
+
+                // iOS already ended the session: restartPolling can't revive it. didInvalidateWithError
+                // follows, and opens a new session that continues from what was read
+                if !session.isReady {
+                    Log.info("tagReaderSession:didDetect - the session has ended, waiting for a new one")
+                    // iOS's sheet is already closing: let the app explain now, not when iOS reports it seconds later
+                    if self.sessionRestartCount < self.maxSessionRestarts { self.onContinuingScan?(true) }
+                    return
+                }
                 
                 // Check if this is a recoverable error that we can handle by restarting polling
                 if self.isRecoverableError(error) {
@@ -564,6 +692,13 @@ extension PassportReader : NFCTagReaderSessionDelegate {
             } catch let error as NSError {
                 Log.error("tagReaderSession:didDetect - NSError: domain=\(error.domain), code=\(error.code), desc=\(error.localizedDescription)")
                 self.stopHapticFeedback()
+
+                if !session.isReady {
+                    Log.info("tagReaderSession:didDetect - the session has ended, waiting for a new one")
+                    // iOS's sheet is already closing: let the app explain now, not when iOS reports it seconds later
+                    if self.sessionRestartCount < self.maxSessionRestarts { self.onContinuingScan?(true) }
+                    return
+                }
                 
                 // Check if this is a recoverable NFC communication error
                 if self.isRecoverableNFCError(error) {
@@ -898,11 +1033,35 @@ extension PassportReader {
 
         repeat {
             do {
-                let response = try await tagReader.readDataGroup(dataGroup:dgId)
-                let dg = try DataGroupParser().parseDG(data: response)
-                return dg
+                let started = Date()
+                let resumeFrom = partialReads[dgId] ?? []
+                let response: [UInt8]
+                do {
+                    response = try await tagReader.readDataGroup(dataGroup: dgId, resumeFrom: resumeFrom)
+                } catch {
+                    // Keep what this read got: the next try, or a new connection, continues from there
+                    if tagReader.partialData.count > resumeFrom.count {
+                        partialReads[dgId] = tagReader.partialData
+                        Log.info( "Kept \(tagReader.partialData.count) bytes of \(dgId.getName()) to continue from" )
+                    }
+                    throw error
+                }
+                partialReads[dgId] = nil
+                let readMs = Int(Date().timeIntervalSince(started) * 1000)
+                Log.info( "Read \(dgId.getName()): \(response.count) bytes in \(readMs)ms (attempt \(readAttempts + 1), from byte \(resumeFrom.count), session at \(self.sessionElapsedMs ?? -1)ms)" )
+                do {
+                    return try DataGroupParser().parseDG(data: response)
+                } catch {
+                    // Reading it again gives the same bytes, so skip it as five failed reads used to.
+                    // The header shows the layout the parser didn't expect
+                    let header = response.prefix(80).map { String(format: "%02X", $0) }.joined()
+                    Log.error( "Could not parse \(dgId.getName()) (\(response.count) bytes): \(error) - first bytes \(header)" )
+                    self.readFailures.append("\(dgId.getName()):parse")
+                    return nil
+                }
             } catch let error as PassportReaderError {
-                Log.error( "TagError reading tag - \(error)" )
+                self.readFailures.append("\(dgId.getName()):\(error.value)")
+                Log.error( "TagError reading tag \(dgId.getName()) (attempt \(readAttempts + 1), session at \(self.sessionElapsedMs ?? -1)ms) - \(error)" )
                 
                 // Stop haptic feedback on ANY read error - indicates communication issues
                 self.stopHapticFeedback()
@@ -962,7 +1121,8 @@ extension PassportReader {
                 }
             } catch let error as NSError {
                 // Handle NFC communication errors (e.g., NFCError Code 102 "Tag response error / no response")
-                Log.error( "NFC Error reading tag - Domain: \(error.domain), Code: \(error.code), Description: \(error.localizedDescription)" )
+                self.readFailures.append("\(dgId.getName()):\(error.domain)#\(error.code)")
+                Log.error( "NFC Error reading tag \(dgId.getName()) (session at \(self.sessionElapsedMs ?? -1)ms) - Domain: \(error.domain), Code: \(error.code), Description: \(error.localizedDescription)" )
                 
                 // Stop haptic feedback immediately on NFC communication errors
                 self.stopHapticFeedback()

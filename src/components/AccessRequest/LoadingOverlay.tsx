@@ -6,25 +6,47 @@ import { LinearGrad } from "../ui/Text/LinearGradient"
 import { useEffect } from "react"
 import { router } from "expo-router"
 import { Trans, useTranslation } from "react-i18next"
+import { PrimaryButton } from "../ui/Buttons"
+import { useDownloadStalled } from "@/hooks/useDownloadStalled"
 
 export const LoadingOverlay = ({
   isLoading,
   isComplete,
   progress = 0,
+  downloadProgress,
+  onRestartDownload,
   onComplete,
   loadingText,
   returnDeepLink,
-  returnAppName,
+  serviceName,
 }: {
   isLoading: boolean
   isComplete: boolean
   progress?: number
+  downloadProgress: number
+  onRestartDownload: () => void
   onComplete?: () => void
   loadingText?: string
   returnDeepLink?: string | null
-  returnAppName?: string | null
+  serviceName?: string | null
 }) => {
   const { t } = useTranslation()
+  const isDownloading = isLoading && downloadProgress < 1
+  const [isDownloadStalled, retryDownload] = useDownloadStalled(
+    downloadProgress,
+    isDownloading,
+    onRestartDownload,
+  )
+  const shownProgress = isDownloading ? downloadProgress * 100 : progress
+  const resultSentMessage = serviceName ? (
+    <Trans
+      i18nKey="resultSentNamed"
+      values={{ name: serviceName }}
+      components={{ bold: <Text style={styles.resultSentName} /> }}
+    />
+  ) : (
+    t("resultSent")
+  )
   // placeholder, see if we keep this
   console.log("progress: ", loadingText)
 
@@ -46,7 +68,7 @@ export const LoadingOverlay = ({
           <View style={styles.loadingContainer}>
             {/* Large percentage display */}
             <LinearGrad
-              text={`${Math.round(progress)}%`}
+              text={`${Math.round(shownProgress)}%`}
               colors={["#F2DCB0", "#F6D38F"]}
               textStyle={styles.percentageText}
             />
@@ -64,12 +86,21 @@ export const LoadingOverlay = ({
             </View>
 
             {/* Progress bar */}
-            <HorizontalProgress progress={progress} />
+            <HorizontalProgress progress={shownProgress} />
 
             {/* Instruction text */}
             <Text style={styles.loadingSecondaryText}>
-              {t("LoadingOverlay.pleaseKeepPhoneAwake")}
+              {!isDownloading
+                ? t("LoadingOverlay.pleaseKeepPhoneAwake")
+                : isDownloadStalled
+                  ? t("waitingForNetwork")
+                  : t("LoadingOverlay.downloadingProofData")}
             </Text>
+            {isDownloadStalled && (
+              <View style={styles.retryButton}>
+                <PrimaryButton text={t("tryAgain")} onPress={retryDownload} primary={false} />
+              </View>
+            )}
           </View>
         </View>
       ) : isComplete ? (
@@ -79,12 +110,14 @@ export const LoadingOverlay = ({
           initialCountdown={5}
           primaryTextOverride={
             returnDeepLink
-              ? returnAppName
-                ? t("returnToAppNamed", { name: returnAppName })
+              ? serviceName
+                ? t("returnToAppNamed", { name: serviceName })
                 : t("returnToApp")
               : undefined
           }
-          disableAutoContinue={!!returnDeepLink}
+          descriptionOverride={returnDeepLink ? undefined : resultSentMessage}
+          // With no link back, the website is reached by the user, so that leads and Done follows
+          returnHint={returnDeepLink ? undefined : t("returnToWebsite")}
         />
       ) : null}
     </>
@@ -92,6 +125,9 @@ export const LoadingOverlay = ({
 }
 
 export const styles = StyleSheet.create({
+  resultSentName: {
+    fontWeight: "700",
+  },
   loadingOverlay: {
     flex: 1,
     width: "100%",
@@ -136,5 +172,8 @@ export const styles = StyleSheet.create({
     textAlign: "center",
     paddingHorizontal: 40,
     lineHeight: 22,
+  },
+  retryButton: {
+    paddingTop: 24,
   },
 })

@@ -5,6 +5,7 @@ import { Colors } from "@/constants/Colors"
 import { OUTER_CONTAINER_TOP_PADDING } from "@/lib/constants"
 import { useTranslation } from "react-i18next"
 import { ToggleCard } from "../ui/Cards/ToggleCard"
+import { FormTextInput } from "../ui/Inputs/FormTextInput"
 import { useSettings } from "@/context/SettingsContext"
 import { GradientDeveloperOptions } from "@/assets/images/icons/GradientDeveloperOptions"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
@@ -16,7 +17,17 @@ interface DeveloperOptionsPageProps {
 const DeveloperOptionsPage: React.FC<DeveloperOptionsPageProps> = ({ onBack }) => {
   const { t } = useTranslation()
   const [enableDevMode, setEnableDevMode] = useState(false)
-  const { toggleDevMode, isDevModeEnabled } = useSettings()
+  const { toggleDevMode, isDevModeEnabled, settings, updateSettings } = useSettings()
+  const [localCircuitsUrl, setLocalCircuitsUrlField] = useState(settings.localCircuitsUrl ?? "")
+
+  useEffect(() => {
+    setLocalCircuitsUrlField(settings.localCircuitsUrl ?? "")
+  }, [settings.localCircuitsUrl])
+
+  const onLocalCircuitsUrlChange = (url: string) => {
+    setLocalCircuitsUrlField(url)
+    updateSettings({ localCircuitsUrl: url.trim() || undefined })
+  }
   const [isLoading, setIsLoading] = useState(false)
   const insets = useSafeAreaInsets()
 
@@ -54,6 +65,22 @@ const DeveloperOptionsPage: React.FC<DeveloperOptionsPageProps> = ({ onBack }) =
           onChange={onToggleDevMode}
           disabled={isLoading}
         />
+
+        {__DEV__ && (
+          <View style={styles.localCircuits}>
+            <FormTextInput
+              label={t("settings.developerOptions.localCircuitsUrl")}
+              value={localCircuitsUrl}
+              onChangeText={onLocalCircuitsUrlChange}
+              placeholder="http://192.168.0.10:8000"
+              keyboardType="url"
+              autoCapitalize="none"
+            />
+            <Text style={styles.localCircuitsHint}>
+              {t("settings.developerOptions.localCircuitsUrlDescription")}
+            </Text>
+          </View>
+        )}
 
         {isLoading && (
           <View style={styles.loadingContainer}>
@@ -95,6 +122,15 @@ const styles = StyleSheet.create({
     // fontFamily: "Inter",
     marginBottom: 32,
     marginTop: 8,
+  },
+  localCircuits: {
+    marginTop: 24,
+    gap: 8,
+  },
+  localCircuitsHint: {
+    fontSize: 12,
+    color: "#B8C5E0",
+    lineHeight: 18,
   },
   loadingContainer: {
     flexDirection: "row",

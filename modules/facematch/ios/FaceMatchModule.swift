@@ -1,26 +1,6 @@
 import ExpoModulesCore
 
 public class FaceMatchModule: Module {
-  // Helper function to resolve model paths
-  private func resolveModelPath(_ provided: String) -> String? {
-    if FileManager.default.fileExists(atPath: provided) {
-      print("[FaceMatch] Using provided path: \(provided)")
-      return provided
-    }
-    let filename = (provided as NSString).lastPathComponent
-    let base = (filename as NSString).deletingPathExtension
-    let ext = (filename as NSString).pathExtension
-    if let path = Bundle.main.path(forResource: base, ofType: ext),
-       FileManager.default.fileExists(atPath: path) {
-      return path
-    }
-    if let path = Bundle(for: FaceMatchModule.self).path(forResource: base, ofType: ext),
-       FileManager.default.fileExists(atPath: path) {
-      return path
-    }
-    return nil
-  }
-
   public func definition() -> ModuleDefinition {
     Name("FaceMatch")
 
@@ -34,23 +14,20 @@ public class FaceMatchModule: Module {
       #endif
       var json = ""
 
-      let resolvedDetector = resolveModelPath(detectorPath) ?? detectorPath
-      let resolvedRecognition = resolveModelPath(recognitionPath) ?? recognitionPath
-
       // Validate inputs before calling into Rust
-      if !FileManager.default.fileExists(atPath: resolvedDetector) {
-        let err = "{\"error\":\"detector_not_found\",\"path\":\"\(resolvedDetector)\"}"
+      if !FileManager.default.fileExists(atPath: detectorPath) {
+        let err = "{\"error\":\"detector_not_found\",\"path\":\"\(detectorPath)\"}"
         print("[FaceMatch] Error: \(err)")
         return err
       }
-      if !FileManager.default.fileExists(atPath: resolvedRecognition) {
-        let err = "{\"error\":\"recognition_not_found\",\"path\":\"\(resolvedRecognition)\"}"
+      if !FileManager.default.fileExists(atPath: recognitionPath) {
+        let err = "{\"error\":\"recognition_not_found\",\"path\":\"\(recognitionPath)\"}"
         print("[FaceMatch] Error: \(err)")
         return err
       }
 
-      resolvedDetector.withCString { detectorC in
-        resolvedRecognition.withCString { recognitionC in
+      detectorPath.withCString { detectorC in
+        recognitionPath.withCString { recognitionC in
           let ptr = facematch_init_sessions(detectorC, recognitionC)
           if let ptr = ptr {
             defer { rust_string_free(ptr) }
@@ -94,17 +71,14 @@ public class FaceMatchModule: Module {
       #endif
       var json = ""
 
-      let resolvedScrfd = resolveModelPath(scrfdModelPath) ?? scrfdModelPath
-      print("[FaceMatch] Resolved scrfd='\(resolvedScrfd)'")
-
       // Validate inputs before calling into Rust
       if bytes.isEmpty {
         let err = "{\"error\":\"empty_image_bytes\"}"
         print("[FaceMatch] Error: \(err)")
         return err
       }
-      if !FileManager.default.fileExists(atPath: resolvedScrfd) {
-        let err = "{\"error\":\"scrfd_not_found\",\"path\":\"\(resolvedScrfd)\"}"
+      if !FileManager.default.fileExists(atPath: scrfdModelPath) {
+        let err = "{\"error\":\"scrfd_not_found\",\"path\":\"\(scrfdModelPath)\"}"
         print("[FaceMatch] Error: \(err)")
         return err
       }
@@ -115,7 +89,7 @@ public class FaceMatchModule: Module {
           json = ""
           return
         }
-        resolvedScrfd.withCString { scrfdC in
+        scrfdModelPath.withCString { scrfdC in
           let ptr = analyze_face_detection(base, UInt(buf.count), scrfdC)
           if let ptr = ptr {
             defer { rust_string_free(ptr) }
@@ -143,17 +117,14 @@ public class FaceMatchModule: Module {
       var json = ""
       print("[FaceMatch] analyzeFaceEmbedding: bytes=\(bytes.count) arc='\(arcfaceModelPath)'")
 
-      let resolvedArc = resolveModelPath(arcfaceModelPath) ?? arcfaceModelPath
-      print("[FaceMatch] Resolved arc='\(resolvedArc)'")
-
       // Validate inputs before calling into Rust
       if bytes.isEmpty {
         let err = "{\"error\":\"empty_image_bytes\"}"
         print("[FaceMatch] Error: \(err)")
         return err
       }
-      if !FileManager.default.fileExists(atPath: resolvedArc) {
-        let err = "{\"error\":\"arcface_not_found\",\"path\":\"\(resolvedArc)\"}"
+      if !FileManager.default.fileExists(atPath: arcfaceModelPath) {
+        let err = "{\"error\":\"arcface_not_found\",\"path\":\"\(arcfaceModelPath)\"}"
         print("[FaceMatch] Error: \(err)")
         return err
       }
@@ -164,7 +135,7 @@ public class FaceMatchModule: Module {
           json = ""
           return
         }
-        resolvedArc.withCString { arcfaceC in
+        arcfaceModelPath.withCString { arcfaceC in
           landmarksJson.withCString { landmarksC in
             print("[FaceMatch] Calling analyze_face_embedding()")
             let ptr = analyze_face_embedding(base, UInt(buf.count), arcfaceC, landmarksC)

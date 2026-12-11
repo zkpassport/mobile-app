@@ -18,9 +18,6 @@ import java.io.IOException
 import android.content.Context
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
-import android.content.res.AssetManager
-import java.io.InputStream
 
 import android.util.Log
 import com.google.gson.Gson
@@ -35,15 +32,19 @@ class NoirModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMo
     var circuits: HashMap<String, Circuit> = HashMap()
 
     companion object {
-        const val MAX_SRS_CIRCUIT_SIZE: Int = 2097152 // 2^21
         var globalSrsNumPoints: Int = 0
         val srsLock = Any()
     }
 
-    fun setupGlobalSrsIfNeeded(srsPath: String?): Int {
+    init {
+        // Older versions copied the bundled SRS here. Free the space on upgraded installs.
+        File(reactContext.filesDir, "local_srs_21").delete()
+    }
+
+    fun setupGlobalSrsIfNeeded(srsPath: String, circuitSize: Int): Int {
         synchronized(srsLock) {
             if (globalSrsNumPoints == 0) {
-                globalSrsNumPoints = Noir.setup_srs(MAX_SRS_CIRCUIT_SIZE, srsPath)
+                globalSrsNumPoints = Noir.setup_srs(circuitSize, srsPath)
             }
             return globalSrsNumPoints
         }
@@ -69,115 +70,25 @@ class NoirModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMo
         return null
     }
 
-
-    /**
-     * Write a raw resource to a file in the app's internal storage
-     * We need to do that since noir_rs expects a path to the srs file
-     * and we can't get a path to a resource
-     * @param resourceId The resource id of the file to write to storage
-     * @param fileName The name of the file to write to storage
-     */
-    fun writeRawResourceToFile(resourceId: Int, fileName: String): String {
-        val inputStream = reactApplicationContext.resources.openRawResource(resourceId)
-        val file = File(reactApplicationContext.filesDir, fileName)
-        val fileOutputStream = FileOutputStream(file)
-
-        try {
-            val buffer = ByteArray(1024)
-            var length: Int
-  
-            while (inputStream.read(buffer).also { length = it } != -1) {
-                fileOutputStream.write(buffer, 0, length)
-            }
-  
-            return file.absolutePath
-        } finally {
-            fileOutputStream.close()
-            inputStream.close()
-        }
-    }
-
-    fun getLocalSrsPathFromAssetManager(): String? {
-        val file = File(reactApplicationContext.filesDir, "local_srs_21")
-        if (file.exists()) {
-            Log.d("SRS_FILE_FOUND", "Found srs_21.local via asset manager: $file.absolutePath, size: ${file.length()} bytes")
-            return file.absolutePath
-        }
-        val assetManager: AssetManager = reactApplicationContext.assets
-        val stream: InputStream = assetManager.open("srs_21.local")
-        val fileOutputStream = FileOutputStream(file)
-        stream.copyTo(fileOutputStream)
-        fileOutputStream.close()
-        stream.close()
-        Log.d("SRS_FILE_WRITTEN", "srs_21.local file written to internal storage")
-        return file.absolutePath
-    }
-    
-    fun getLocalSrsPath(): String? {
-        // First, check if SRS is available via Play Asset Delivery
-        try {
-            val srsPath = getLocalSrsPathFromAssetManager()
-            return srsPath
-        } catch (e: Exception) {
-            Log.d("SRS_ASSET_DELIVERY", "Play Asset Delivery not available or asset pack not downloaded: ${e.message}")
-        }
-
-        // Fallback: Try to load from bundled resources (for development/testing)
-        val resId = reactApplicationContext.resources.getIdentifier("srs_21", "raw", reactApplicationContext.packageName)
-        if (resId == 0) {
-            Log.d("SRS_FILE_NOT_FOUND", "srs_21.local file not found in Play Asset Delivery or bundled, reverting to online SRS")
-            return null
-        }
-
-        Log.d("SRS_FILE_BUNDLED", "Using bundled srs_21.local from resources (development mode)")
-
-        // Delete old srs file to free up space
-        val oldSrsFile = File(reactApplicationContext.filesDir, "local_srs")
-        if (oldSrsFile.exists()) {
-            oldSrsFile.delete()
-            Log.d("SRS_FILE_DELETED", "old srs file deleted")
-        }
-
-        val srsFile = File(reactApplicationContext.filesDir, "local_srs_21")
-        if (srsFile.exists()) {
-            val srsSize = srsFile.length()
-            Log.d("SRS_FILE_SIZE", "srs.local found in internal storage is " + srsSize.toString() + " bytes")
-            return srsFile.absolutePath
-        }
-        val srsPath = writeRawResourceToFile(resId, "local_srs_21")
-        Log.d("SRS_FILE_WRITTEN", "srs.local file written to internal storage")
-        return srsPath
-    }
-
-    @ReactMethod fun prepareSrs(promise: Promise) {
+    @ReactMethod fun setupCircuit(circuitData: String, size: Int, lowMemoryMode: Boolean, srsPath: String, srsCircuitSize: Int, promise: Promise) {
         Thread {
-            getLocalSrsPath()
-            
-            var result = Arguments.createMap()
-            result.putBoolean("success", true)
-            promise.resolve(result)
+            // An error escaping this thread would kill the app instead of reaching JS
+            try {
+                val circuitId = loadCircuit(circuitData, size, lowMemoryMode, promise) ?: return@Thread
+
+                val circuit = circuits.get(circuitId)
+
+                circuit?.num_points = setupGlobalSrsIfNeeded(srsPath, srsCircuitSize)
+
+                var result: WritableMap = Arguments.createMap()
+                result.putString("circuitId", circuitId)
+                promise.resolve(result)
+            } catch (e: Throwable) {
+                Log.d("CIRCUIT_SETUP_ERROR", e.toString())
+                promise.reject("CIRCUIT_SETUP_ERROR", "Unable to set up the circuit: $e", e)
+            }
         }.start()
     }
-
-    @ReactMethod fun setupCircuit(circuitData: String, size: Int, lowMemoryMode: Boolean, promise: Promise) {
-        Thread {
-            val circuitId = loadCircuit(circuitData, size, lowMemoryMode, promise)
-            if (circuitId == null) {
-                promise.reject("CIRCUIT_LOAD_FAIL", "Unable to load circuit. Please check the circuit was compiled with the correct version of Noir")
-                return@Thread
-            }
-
-            val circuit = circuits.get(circuitId)
-
-            val localSrs = getLocalSrsPath()
-
-            circuit?.num_points = setupGlobalSrsIfNeeded(localSrs)
-
-            var result: WritableMap = Arguments.createMap()
-            result.putString("circuitId", circuitId)
-            promise.resolve(result)
-        }.start()
-     }
 
     @ReactMethod fun prove(inputs: ReadableMap, circuitId: String, vk: String, promise: Promise) {
         Thread {
@@ -195,9 +106,12 @@ class NoirModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMo
                 var result: WritableMap = Arguments.createMap()
                 result.putString("proof", proof)
                 promise.resolve(result)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Throwable as in setupCircuit: an error escaping this thread would kill the app
                 Log.d("PROOF_GENERATION_ERROR", e.toString())
-                promise.reject("PROOF_GENERATION_ERROR", "Unable to generate the proof")
+                // Only the start of the text: after a colon or quote the prover can show an input value, which is ID data
+                val reason = e.message.orEmpty().substringBefore(":").substringBefore("'").trim()
+                promise.reject("PROOF_GENERATION_ERROR", "Unable to generate the proof: ${e.javaClass.simpleName}: $reason", e)
             }
         }.start()
     }

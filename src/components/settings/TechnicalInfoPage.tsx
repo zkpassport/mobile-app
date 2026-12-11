@@ -29,7 +29,7 @@ import {
   formatRAM,
   formatLongDate,
 } from "@/lib"
-import { RegistryClient } from "@zkpassport/registry"
+import { createAppRegistryClient } from "@/lib/registry"
 import { FaceMatchService } from "@/services/facematch/facematch"
 import { DiskStorageService } from "@/services/StorageService"
 import AppAttest from "../../../modules/app-attest-module"
@@ -47,7 +47,7 @@ import { UploadIcon } from "@/assets/images/icons/UploadIcon"
 import { Trash } from "@/assets/images/icons/Trash"
 import { OUTER_CONTAINER_TOP_PADDING } from "@/lib/constants"
 import { Phone } from "lucide-react-native"
-import { Ionicons } from "@expo/vector-icons"
+import Ionicons from "@expo/vector-icons/Ionicons"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 interface InfoRowProps {
@@ -111,9 +111,9 @@ const TechnicalInfoPage: React.FC<TechnicalInfoPageProps> = ({ passport, onBack 
   const getCsc = async (passportData: PassportViewModel) => {
     try {
       setIsLoadingCsc(true)
-      const registryClient = new RegistryClient({
-        chainId: 11155111,
-      })
+      // The Sepolia registry holds the mainnet certificates and the ZKR mock ones, so the CSCA of
+      // a mock ID is found too
+      const registryClient = createAppRegistryClient("ethereum_sepolia")
       const { certificates } = await registryClient.getCertificates(undefined, {
         validate: false,
       })
@@ -152,7 +152,7 @@ const TechnicalInfoPage: React.FC<TechnicalInfoPageProps> = ({ passport, onBack 
         )
         Alert.alert(t("settings.debugInfo.copied"), t("settings.debugInfo.imageCopied"))
       } catch {
-        console.error("Error copying image")
+        console.warn("Error copying image")
         await Clipboard.setStringAsync(image)
         Alert.alert(t("settings.debugInfo.copied"), t("settings.debugInfo.somethingWrongWithImage"))
       }
@@ -214,7 +214,7 @@ const TechnicalInfoPage: React.FC<TechnicalInfoPageProps> = ({ passport, onBack 
       const storage = new DiskStorageService()
       const facematch = new FaceMatchService({ storage, appAttest: AppAttest })
       for (const passportItem of settings.passports) {
-        await facematch.removeKeyId(passportItem.id)
+        await facematch.removeStoredAttestations(passportItem.id)
       }
       Alert.alert(t("success"), t("settings.debugInfo.faceMatchCacheCleared"))
     } catch (error) {
@@ -515,9 +515,7 @@ const TechnicalInfoPage: React.FC<TechnicalInfoPageProps> = ({ passport, onBack 
                   isSubmittingMetadata ? (
                     <ActivityIndicator size="small" color="#F3D7A1" />
                   ) : (
-                    <View style={{ marginRight: -8 }}>
-                      <UploadIcon width={20} height={20} />
-                    </View>
+                    <UploadIcon width={20} height={20} />
                   )
                 }
               />

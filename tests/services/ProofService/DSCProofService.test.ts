@@ -6,6 +6,7 @@ import {
   mockCSC,
   mockMerkleProof,
   mockParams,
+  mockRegistryClient,
 } from "../mockData"
 import {
   getCscaForPassportAsync,
@@ -16,6 +17,7 @@ import {
 import * as nativeOperations from "@/lib/native-operations"
 import * as zkpassportUtils from "@zkpassport/utils"
 import { DSCErrors, ProofNames } from "@/types/ProofService"
+import { ErrorType, ZKPassportError } from "@/types/Error"
 import { getDSCCircuit } from "@/lib/circuit-matcher"
 import * as noir from "@/lib/noir"
 import {
@@ -24,8 +26,8 @@ import {
   MissingCscaError,
   MissingCscaErrorEnum,
 } from "@/types/Error"
+import { UnsupportedPassportEnum } from "@/lib/errorUtils"
 
-jest.mock("@zkpassport/registry")
 jest.mock("@/lib/circuit-matcher")
 jest.mock("@/lib/noir")
 jest.mock("@/lib/native-operations")
@@ -40,6 +42,7 @@ jest.mock("@zkpassport/utils", () => {
     getCscaForPassportAsync: jest.fn(),
     isCscaSupported: jest.fn(),
     getCertificateLeafHash: jest.fn(),
+    isIDSupported: jest.fn(() => true),
   }
 })
 
@@ -58,16 +61,6 @@ describe("DSCProofService", () => {
     beforeEach(() => {
       jest.clearAllMocks()
       mockCerts = require("../../fixtures/certs_0x03c239fd.json")
-      const { RegistryClient } = require("@zkpassport/registry")
-      RegistryClient.mockImplementation(() => {
-        return {
-          getCertificates: jest.fn().mockResolvedValue(mockCerts),
-          getCircuitManifest: jest.fn().mockResolvedValue({
-            circuits: {},
-            version: "1.0.0",
-          }),
-        }
-      })
 
       // Mock getCscaForPassport to return the ZKR certificate
       ;(getCscaForPassportAsync as jest.Mock).mockResolvedValue(mockCSC)
@@ -79,11 +72,9 @@ describe("DSCProofService", () => {
     it("gets and verifies the CSC", async () => {
       const service = DSCProofService.getInstance()
       const passport = PASSPORTS.john
-      const result = await service.verifyAndGetCSC(passport)
+      const result = await service.verifyAndGetCSC(passport, mockCerts)
 
-      expect(result).toBeDefined()
-      expect(result.csc).toBe(mockCSC)
-      expect(result.packagedCerts).toBe(mockCerts)
+      expect(result).toBe(mockCSC)
       expect(getCscaForPassportAsync).toHaveBeenCalledWith(
         passport.sod.certificate,
         mockCerts.certificates,
@@ -95,14 +86,16 @@ describe("DSCProofService", () => {
       const service = DSCProofService.getInstance()
       const passport = PASSPORTS.john
       ;(isCscaSupported as jest.Mock).mockReturnValue(false)
-      await expect(service.verifyAndGetCSC(passport)).rejects.toThrow(DSCErrors.CSCNotSupported)
+      await expect(service.verifyAndGetCSC(passport, mockCerts)).rejects.toThrow(
+        DSCErrors.CSCNotSupported,
+      )
     })
 
     it("throws an error if the CSC is not found", async () => {
       const service = DSCProofService.getInstance()
       const passport = PASSPORTS.john
       ;(getCscaForPassportAsync as jest.Mock).mockResolvedValue(null)
-      await expect(service.verifyAndGetCSC(passport)).rejects.toThrow(
+      await expect(service.verifyAndGetCSC(passport, mockCerts)).rejects.toThrow(
         "CSCA not found for issuer: ZKR",
       )
     })
@@ -121,12 +114,24 @@ describe("DSCProofService", () => {
         missingCscaError,
       )
 
-      await expect(service.safeGetDSCCircuit(passport, mockCircuitManifest as any)).rejects.toThrow(
-        MissingCscaError,
-      )
-      await expect(service.safeGetDSCCircuit(passport, mockCircuitManifest as any)).rejects.toThrow(
-        MissingCscaErrorEnum.NOT_FOUND,
-      )
+      const certs = { certificates: [] } as any
+
+      await expect(
+        service.safeGetDSCCircuit(
+          passport,
+          mockCircuitManifest as any,
+          certs,
+          mockParams.registryClient,
+        ),
+      ).rejects.toThrow(MissingCscaError)
+      await expect(
+        service.safeGetDSCCircuit(
+          passport,
+          mockCircuitManifest as any,
+          certs,
+          mockParams.registryClient,
+        ),
+      ).rejects.toThrow(MissingCscaErrorEnum.NOT_FOUND)
     })
   })
 
@@ -136,14 +141,7 @@ describe("DSCProofService", () => {
     beforeEach(() => {
       jest.clearAllMocks()
 
-      // Set up the RegistryClient mock for verifyAndGetCSC
       mockCerts = require("../../fixtures/certs_0x03c239fd.json")
-      const { RegistryClient } = require("@zkpassport/registry")
-      RegistryClient.mockImplementation(() => {
-        return {
-          getCertificates: jest.fn().mockResolvedValue(mockCerts),
-        }
-      })
 
       // Mock getCscaForPassport to return the ZKR certificate
       ;(getCscaForPassportAsync as jest.Mock).mockResolvedValue(mockCSC)
@@ -167,7 +165,7 @@ describe("DSCProofService", () => {
       // Mock getDSCCircuitInputs to return undefined, happens when it fails silently
       ;(getDSCCircuitInputs as jest.Mock).mockReturnValue(undefined)
 
-      await expect(service.prepareDSCCircuitInputs(passport, salt)).rejects.toThrow(
+      await expect(service.prepareDSCCircuitInputs(passport, salt, mockCerts)).rejects.toThrow(
         DSCErrors.DSCCircuitInputsFailed,
       )
     })
@@ -189,7 +187,7 @@ describe("DSCProofService", () => {
         new Error("Could not find CSCA for DSC"),
       )
 
-      await expect(service.prepareDSCCircuitInputs(passport, salt)).rejects.toThrow(
+      await expect(service.prepareDSCCircuitInputs(passport, salt, mockCerts)).rejects.toThrow(
         DSCErrors.NoCscForDsc,
       )
     })
@@ -208,7 +206,7 @@ describe("DSCProofService", () => {
       const expectedInputs = { inputs: "prepared" }
       ;(getDSCCircuitInputs as jest.Mock).mockResolvedValue(expectedInputs as any)
 
-      const result = await service.prepareDSCCircuitInputs(passport, salt)
+      const result = await service.prepareDSCCircuitInputs(passport, salt, mockCerts)
       expect(result).toEqual(expectedInputs)
     })
   })
@@ -217,6 +215,7 @@ describe("DSCProofService", () => {
     beforeEach(() => {
       // Reset RAM check to default proceed: true before each test in this block
       ;(mockParams.checkRAM as jest.Mock).mockResolvedValue({ proceed: true })
+      ;(mockRegistryClient.getCertificates as jest.Mock).mockClear()
     })
     it("should successfully generate DSC proof", async () => {
       const service = DSCProofService.getInstance()
@@ -324,27 +323,6 @@ describe("DSCProofService", () => {
       })
     })
 
-    it("should use low memory prover when forced", async () => {
-      const service = DSCProofService.getInstance()
-      ;(getDSCCircuit as jest.MockedFunction<typeof getDSCCircuit>).mockResolvedValue(
-        mockCircuitDSC,
-      )
-      jest.spyOn(zkpassportUtils, "getCscaForPassportAsync").mockResolvedValue(mockCSC)
-      jest.spyOn(zkpassportUtils, "isCscaSupported").mockReturnValue(true)
-      jest.spyOn(zkpassportUtils, "getCertificateLeafHash").mockResolvedValue(BigInt(123))
-      jest.spyOn(zkpassportUtils, "getDSCCircuitInputs").mockResolvedValue({ inputs: {} } as any)
-      ;(nativeOperations.computeMerkleProof as jest.Mock).mockResolvedValue(mockMerkleProof)
-      ;(noir.setupCircuit as jest.Mock).mockResolvedValue("circuit-id")
-      ;(noir.generateProof as jest.Mock).mockResolvedValue({ proofWithPublicInputs: "mock-proof" })
-
-      const lib = require("@/lib")
-      ;(lib.needsLowMemoryProver as jest.Mock).mockReturnValue(false)
-
-      await service.generateDSCProof({ ...mockParams, forceLowMemoryProver: true } as any)
-
-      expect(noir.setupCircuit).toHaveBeenCalledWith(mockCircuitDSC, true)
-    })
-
     it("wraps setup failures as CircuitError with CircuitSetupFailed", async () => {
       const service = DSCProofService.getInstance()
       ;(getDSCCircuit as jest.MockedFunction<typeof getDSCCircuit>).mockResolvedValue(
@@ -363,6 +341,26 @@ describe("DSCProofService", () => {
         expect(e.context?.circuit_name).toBe(ProofNames.DSC)
         expect(e.context?.error_details).toBeInstanceOf(Error)
         expect(e.context?.error_details.message).toBe("setup fail")
+      })
+    })
+
+    it("keeps a download failure out of the circuit error path", async () => {
+      const service = DSCProofService.getInstance()
+      ;(getDSCCircuit as jest.MockedFunction<typeof getDSCCircuit>).mockResolvedValue(
+        mockCircuitDSC,
+      )
+
+      jest.spyOn(zkpassportUtils, "getCscaForPassportAsync").mockResolvedValue(mockCSC)
+      jest.spyOn(zkpassportUtils, "isCscaSupported").mockReturnValue(true)
+      jest.spyOn(zkpassportUtils, "getCertificateLeafHash").mockResolvedValue(BigInt(123))
+      jest.spyOn(zkpassportUtils, "getDSCCircuitInputs").mockResolvedValue({ inputs: {} } as any)
+      ;(nativeOperations.computeMerkleProof as jest.Mock).mockResolvedValue(mockMerkleProof)
+      ;(noir.setupCircuit as jest.Mock).mockRejectedValue(
+        new ZKPassportError("offline", ErrorType.DOWNLOAD_ERROR, "download_failed"),
+      )
+
+      await expect(service.generateDSCProof(mockParams as any)).rejects.toMatchObject({
+        errorType: ErrorType.DOWNLOAD_ERROR,
       })
     })
 
@@ -396,6 +394,43 @@ describe("DSCProofService", () => {
         expect(e.context?.error_details).toBeInstanceOf(Error)
         expect(e.context?.error_details.message).toBe("dsc mock failure")
       })
+    })
+
+    it("rejects an unsupported ID before downloading the certificates", async () => {
+      const service = DSCProofService.getInstance()
+      jest.spyOn(zkpassportUtils, "isIDSupported").mockReturnValueOnce(false)
+
+      await expect(service.generateDSCProof(mockParams as any)).rejects.toThrow(
+        UnsupportedPassportEnum.NOT_SUPPORTED,
+      )
+      expect(mockRegistryClient.getCertificates).not.toHaveBeenCalled()
+    })
+
+    it("downloads the certificates file once and gives it to the circuit and the inputs", async () => {
+      const service = DSCProofService.getInstance()
+      ;(getDSCCircuit as jest.Mock).mockResolvedValue(mockCircuitDSC)
+      ;(getCscaForPassportAsync as jest.Mock).mockResolvedValue(mockCSC)
+      ;(isCscaSupported as jest.Mock).mockReturnValue(true)
+      ;(getDSCCircuitInputs as jest.Mock).mockResolvedValue({ inputs: {} })
+      ;(noir.setupCircuit as jest.Mock).mockResolvedValue("circuit-id")
+      ;(noir.generateProof as jest.Mock).mockResolvedValue({ proofWithPublicInputs: "mock-proof" })
+
+      await service.generateDSCProof(mockParams as any)
+
+      const downloaded = await (mockRegistryClient.getCertificates as jest.Mock).mock.results[0]
+        .value
+      expect(mockRegistryClient.getCertificates).toHaveBeenCalledTimes(1)
+      expect(getDSCCircuit).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        downloaded,
+        expect.anything(),
+      )
+      expect(getDSCCircuitInputs).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        downloaded,
+      )
     })
   })
 })

@@ -9,31 +9,47 @@ import {
   TouchableWithoutFeedback,
   Alert,
   BackHandler,
+  ActivityIndicator,
 } from "react-native"
 import { useSettings } from "@/context/SettingsContext"
 import { useTranslation } from "react-i18next"
-import { useError } from "@/context/ErrorContext"
-import { useStorage } from "@/context/StorageContext"
 import { useHideTabBar } from "@/context/TabBarVisibilityContext"
+import { useQRScanner } from "@/context/QRScannerContext"
 import { QuestionCircleIcon } from "@/assets/images/icons/QuestionCircleIcon"
 import { PrimaryButton } from "@/components/ui/Buttons"
 import { PassportIcon } from "@/assets/images/icons/PassportIcon"
 import WhyScanView from "./Info/WhyScanId"
-import { AlertModal, DevModeModal, OnboardingModal } from "./Modals"
+import { DevModeModal, OnboardingModal } from "./Modals"
 import { useRouter } from "expo-router"
+import type { ClipboardRequestOffer } from "@/types/ClipboardRequest"
+import { ClipboardRequestButton } from "./ClipboardRequestButton"
+import RequestPreview from "./RequestPreview"
 import { LinearGrad } from "./ui/Text/LinearGradient"
+import { TermsNotice } from "./ui/Text/TermsNotice"
 
-const HomeEmptyView = ({ canLoadPassport = false }) => {
+interface HomeEmptyViewProps {
+  canLoadPassport?: boolean
+  clipboardRequest?: ClipboardRequestOffer
+}
+
+const HomeEmptyView = ({ canLoadPassport = false, clipboardRequest }: HomeEmptyViewProps) => {
   const router = useRouter()
   const { t } = useTranslation()
-  const storage = useStorage()
-  const { loadPassports, saveMockPassports } = useSettings()
+  const { loadPassports, saveMockPassports, savedIdsUnreadable, deleteUnreadableIds } =
+    useSettings()
   const [showDevModeModal, setShowDevModeModal] = useState(false)
   const [showWhyScanView, setShowWhyScanView] = useState(false)
   const [isLoadingMockData, setIsLoadingMockData] = useState(false)
-  const [showErrorConsentModal, setShowErrorConsentModal] = useState(false)
   const [showOnboardingModal, setShowOnboardingModal] = useState(false)
-  const { setErrorReportingConsent } = useError()
+  const { heldRequest, approveHeldRequest, dismissHeldRequest } = useQRScanner()
+  const isOpeningRequest = !!clipboardRequest?.isOpening && !heldRequest
+  const offersResume =
+    !!clipboardRequest &&
+    (clipboardRequest.offered || isOpeningRequest) &&
+    !heldRequest &&
+    !canLoadPassport
+
+  const previewedRequest = !canLoadPassport && !savedIdsUnreadable ? heldRequest : null
 
   // Hide tab bar when showing empty view
   useHideTabBar(true)
@@ -58,26 +74,33 @@ const HomeEmptyView = ({ canLoadPassport = false }) => {
     setShowOnboardingModal(true)
   }
 
-  const handleScanPassport = async () => {
-    try {
-      setShowOnboardingModal(false)
-      const consent = await storage.getItem("errorReportingConsent")
-      // If consent has never been set, show the modal
-      if (consent === null) {
-        setShowErrorConsentModal(true)
-      } else {
-        // If consent is already set, proceed directly to scanning
-        router.push("/scan-passport")
-      }
-    } catch (error) {
-      console.error("Error checking error reporting consent: " + error)
-      // On error, proceed with scanning
-      router.push("/scan-passport")
-    }
+  const handleScanPassport = () => {
+    setShowOnboardingModal(false)
+    router.push("/scan-passport")
   }
 
   const handleLoadPassport = async () => {
     await loadPassports()
+  }
+
+  const deleteSavedIds = async () => {
+    try {
+      await deleteUnreadableIds()
+    } catch (error) {
+      console.warn("Error deleting unreadable IDs: " + error)
+      Alert.alert(t("homeView.unreadableIds.deleteFailed"))
+    }
+  }
+
+  const handleDeleteSavedIds = () => {
+    Alert.alert(
+      t("homeView.unreadableIds.confirmTitle"),
+      t("homeView.unreadableIds.confirmDescription"),
+      [
+        { text: t("cancel"), style: "cancel" },
+        { text: t("homeView.unreadableIds.delete"), style: "destructive", onPress: deleteSavedIds },
+      ],
+    )
   }
 
   // Function to handle long press and show dev mode modal
@@ -91,6 +114,8 @@ const HomeEmptyView = ({ canLoadPassport = false }) => {
     try {
       console.log("Loading mock passport data")
       setIsLoadingMockData(true)
+      // Let the loading state show first: signing the mock passports blocks the JS thread
+      await new Promise((resolve) => setTimeout(resolve, 0))
 
       await saveMockPassports()
 
@@ -100,7 +125,7 @@ const HomeEmptyView = ({ canLoadPassport = false }) => {
       // Show success message
       Alert.alert(t("devModeEnabled"), t("mockPassportsLoadedMessage"), [{ text: t("ok") }])
     } catch (error) {
-      console.error("Error enabling dev mode: " + error)
+      console.warn("Error enabling dev mode: " + error)
     } finally {
       setIsLoadingMockData(false)
     }
@@ -117,15 +142,28 @@ const HomeEmptyView = ({ canLoadPassport = false }) => {
         <WhyScanView onBack={() => setShowWhyScanView(false)} onScan={handleScanPassport} />
       ) : (
         <View style={styles.container}>
-          <View style={styles.content}>
+          {previewedRequest && (
+            <RequestPreview request={previewedRequest.params} onDismiss={dismissHeldRequest} />
+          )}
+          <View style={[styles.content, previewedRequest && styles.hidden]}>
             <Image
-              source={require("@/assets/images/zkpassport-app-home-logo.png")}
+              source={require("@/assets/images/zkpassport-app-home-logo.webp")}
               style={styles.logo}
               resizeMode="contain"
             />
-            <Text style={styles.tagline}>{t("homeView.tagline")}</Text>
+            <Text style={styles.tagline}>
+              {savedIdsUnreadable ? t("homeView.unreadableIds.title") : t("homeView.tagline")}
+            </Text>
+            {savedIdsUnreadable && (
+              <Text style={styles.requestWaiting}>{t("homeView.unreadableIds.description")}</Text>
+            )}
+            {heldRequest && (
+              <Text style={styles.requestWaiting}>
+                {t("homeView.requestWaiting", { domain: heldRequest.params.domain })}
+              </Text>
+            )}
 
-            {!canLoadPassport && (
+            {!canLoadPassport && !offersResume && (
               <TouchableOpacity style={styles.linkContainer} onPress={handleShowWhyScan}>
                 <QuestionCircleIcon width={16} height={16} color="#F3D9A4" />
                 <LinearGrad
@@ -138,7 +176,7 @@ const HomeEmptyView = ({ canLoadPassport = false }) => {
           </View>
 
           {/* Invisible touchable area at the top of the screen for dev mode */}
-          {!canLoadPassport && (
+          {!canLoadPassport && !previewedRequest && (
             <TouchableWithoutFeedback onLongPress={handleLongPress}>
               <View style={styles.hiddenDevModeArea} />
             </TouchableWithoutFeedback>
@@ -146,13 +184,43 @@ const HomeEmptyView = ({ canLoadPassport = false }) => {
 
           <View style={styles.bottomSection}>
             <View style={styles.buttonWrapper}>
-              <PrimaryButton
-                text={canLoadPassport ? t("homeView.loadIDs") : t("homeView.scanButton")}
-                icon={<PassportIcon width={24} height={24} />}
-                primary
-                onPress={canLoadPassport ? handleLoadPassport : handleOnboardingModal}
-              />
+              {savedIdsUnreadable ? (
+                <PrimaryButton
+                  text={t("homeView.unreadableIds.button")}
+                  primary
+                  onPress={handleDeleteSavedIds}
+                />
+              ) : previewedRequest ? (
+                <PrimaryButton
+                  text={t("continue")}
+                  primary
+                  onPress={() => {
+                    approveHeldRequest()
+                    router.push("/scan-passport")
+                  }}
+                />
+              ) : offersResume ? (
+                <>
+                  <Text style={styles.resumeHint}>{t("homeView.resumeRequest.description")}</Text>
+                  {isOpeningRequest ? (
+                    <ActivityIndicator color="#F6D38F" style={styles.resumeButton} />
+                  ) : (
+                    <ClipboardRequestButton
+                      style={styles.resumeButton}
+                      onCopiedText={(copied) => clipboardRequest?.onCopiedText(copied)}
+                    />
+                  )}
+                </>
+              ) : (
+                <PrimaryButton
+                  text={canLoadPassport ? t("homeView.loadIDs") : t("homeView.scanButton")}
+                  icon={<PassportIcon width={24} height={24} />}
+                  primary
+                  onPress={canLoadPassport ? handleLoadPassport : handleOnboardingModal}
+                />
+              )}
             </View>
+            {previewedRequest && <TermsNotice />}
           </View>
 
           {/* Dev Mode Modal */}
@@ -167,28 +235,6 @@ const HomeEmptyView = ({ canLoadPassport = false }) => {
 
       {/* Onboarding Modal */}
       <OnboardingModal visible={showOnboardingModal} onComplete={handleScanPassport} />
-
-      <AlertModal
-        visible={showErrorConsentModal}
-        onClose={async () => {
-          await setErrorReportingConsent(false)
-          setShowErrorConsentModal(false)
-          router.push("/scan-passport")
-        }}
-        onAccept={async () => {
-          await setErrorReportingConsent(true)
-          setShowErrorConsentModal(false)
-          router.push("/scan-passport")
-        }}
-        icon={require("@/assets/images/zkpassport-logo.png")}
-        iconSize={50}
-        title={t("homeView.errorReportingConsent.title")}
-        description={t("homeView.errorReportingConsent.description")}
-        disclaimer={t("homeView.errorReportingConsent.disclaimer")}
-        buttonText={t("homeView.errorReportingConsent.sendReports")}
-        buttonText2={t("homeView.errorReportingConsent.notNow")}
-        description2={true}
-      />
     </>
   )
 }
@@ -208,6 +254,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 10,
   },
+  resumeHint: {
+    marginBottom: 12,
+    fontSize: 13,
+    lineHeight: 18,
+    color: "rgba(255, 255, 255, 0.7)",
+    textAlign: "center",
+  },
+  resumeButton: {
+    alignSelf: "stretch",
+    height: 56,
+  },
+  hidden: {
+    display: "none",
+  },
   logo: {
     width: Dimensions.get("window").width * 0.6,
     height: 50,
@@ -219,6 +279,13 @@ const styles = StyleSheet.create({
     textAlign: "center",
     // fontFamily: "Inter",
     fontWeight: "600",
+  },
+  requestWaiting: {
+    marginTop: 16,
+    fontSize: 14,
+    lineHeight: 20,
+    color: "rgba(255, 255, 255, 0.8)",
+    textAlign: "center",
   },
   bottomSection: {
     justifyContent: "center",

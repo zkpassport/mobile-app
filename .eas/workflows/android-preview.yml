@@ -1,0 +1,17 @@
+name: Build & Submit Android (Preview)
+
+jobs:
+  build_android:
+    type: build
+    params:
+      platform: android
+      profile: preview
+
+  # Submit to Play Store (beta testers)
+  # See: https://docs.expo.dev/eas/workflows/pre-packaged-jobs/#submit
+  submit_android:
+    type: submit
+    needs: [build_android]
+    params:
+      build_id: ${{ needs.build_android.outputs.build_id }}
+      profile: preview

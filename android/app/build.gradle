@@ -11,7 +11,7 @@ def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 react {
     entryFile = file(["node", "-e", "require('expo/scripts/resolveAppEntry')", projectRoot, "android", "absolute"].execute(null, rootDir).text.trim())
     reactNativeDir = new File(["node", "--print", "require.resolve('react-native/package.json')"].execute(null, rootDir).text.trim()).getParentFile().getAbsoluteFile()
-    hermesCommand = new File(["node", "--print", "require.resolve('react-native/package.json')"].execute(null, rootDir).text.trim()).getParentFile().getAbsolutePath() + "/sdks/hermesc/%OS-BIN%/hermesc"
+    hermesCommand = new File(["node", "--print", "require.resolve('hermes-compiler/package.json', { paths: [require.resolve('react-native/package.json')] })"].execute(null, rootDir).text.trim()).getParentFile().getAbsolutePath() + "/hermesc/%OS-BIN%/hermesc"
     codegenDir = new File(["node", "--print", "require.resolve('@react-native/codegen/package.json', { paths: [require.resolve('react-native/package.json')] })"].execute(null, rootDir).text.trim()).getParentFile().getAbsoluteFile()
     enableBundleCompression = (findProperty('android.enableBundleCompression') ?: false).toBoolean()
 
@@ -89,17 +89,6 @@ android {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
     }
 
-    // Exclude SRS file ONLY from release builds
-    // Debug builds keep it bundled for development
-    sourceSets {
-        release {
-            res {
-                srcDirs = ['src/main/res']
-                exclude '**/raw/srs_21.local'
-            }
-        }
-    }
-
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
@@ -114,7 +103,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
-        versionName "1.3.0"
+        versionName "1.6.5"
         ndk {
             abiFilters "arm64-v8a"
         }
@@ -153,12 +142,10 @@ android {
         }
         resources {
             excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF']
+            // Tables for the Picnic post-quantum signature (1.2 MB). No passport or ID card uses it.
+            excludes += ['org/bouncycastle/pqc/crypto/picnic/lowmc*.bin.properties']
         }
     }
-    assetPacks = [
-        ':facematch_models',
-        ':proving_artifacts'
-    ]
 }
 
 // Apply static values from `gradle.properties` to the `android.packagingOptions`
@@ -217,7 +204,7 @@ dependencies {
         exclude group: 'edu.ucar', module: 'jj2000'
         exclude group: 'jj2000_imageutil', module: 'jj2000_imageutil'
     }
-    implementation("com.github.madztheo:noir_android:v1.0.0-beta.22-2")
+    implementation("com.github.madztheo:noir_android:1.0.0-1")
     implementation("com.google.code.gson:gson:2.8.9")
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.1"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.1"
@@ -245,13 +232,15 @@ dependencies {
     implementation "androidx.camera:camera-view:${camerax_version}"
 
     // Tesseract4Android for OCR-B/MRZ
-    implementation 'com.github.adaptech-cz.Tesseract4Android:tesseract4android-openmp:4.9.0'
+    implementation 'com.github.adaptech-cz.Tesseract4Android:tesseract4android-openmp:4.8.0'
 
     // OpenCV for advanced image preprocessing (available on Maven Central since 4.9.0)
-    implementation 'org.opencv:opencv:4.9.0'
-    
+    // Keep at 4.12.0 or newer: 4.9.0 does not support 16 KB memory pages.
+    implementation 'org.opencv:opencv:4.12.0'
+
     // Google ML Kit for text recognition
-    implementation 'com.google.mlkit:text-recognition:16.0.0'
+    // Keep at 16.0.1 or newer: 16.0.0 does not support 16 KB memory pages.
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
 
     implementation 'androidx.multidex:multidex:2.0.1'
 
@@ -272,7 +261,4 @@ dependencies {
     implementation 'androidx.cardview:cardview:1.0.0'
 
     implementation "com.google.guava:guava:32.4.8-android"
-
-    implementation 'com.google.android.play:asset-delivery:2.2.2'
-    implementation 'com.google.android.play:asset-delivery-ktx:2.2.2'
 }

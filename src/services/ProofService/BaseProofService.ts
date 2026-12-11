@@ -106,12 +106,14 @@ class BaseProofService {
     })
   }
 
+  /** Whether the active ID's base proofs are stored: a chip ID's three, a camera-read ID's one */
   public static areBaseSubproofsCached = async (settings: MySettings) => {
+    const proofs = settings.activePassport
+      ? settings.baseSubproofs?.[settings.activePassport]
+      : undefined
+    if (!proofs) return false
     return (
-      !!settings.activePassport &&
-      !!settings.baseSubproofs &&
-      !!settings.baseSubproofs[settings.activePassport] &&
-      settings.baseSubproofs[settings.activePassport].length === 3
+      proofs.length === 3 || (proofs.length === 1 && !!proofs[0].name?.startsWith("attested_id"))
     )
   }
 }

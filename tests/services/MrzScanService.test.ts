@@ -1,6 +1,14 @@
+import { NativeModules } from "react-native"
 import MrzScanService from "@/services/MrzScanService"
 import { DocumentType } from "@/types/DocumentInfo"
 import { PASSPORTS, ID_CARDS, extendedDocumentNumberMRZ, mrzSpecimen } from "../fixtures/passports"
+
+// The service picks up the native scanner when it loads, so the stand-in must exist first
+jest.mock("react-native", () => {
+  const ReactNative = jest.requireActual("react-native")
+  ReactNative.NativeModules.MrzScannerModule = { scan: jest.fn() }
+  return ReactNative
+})
 
 // Mock translation function for tests
 const mockT = ((key: string) => {
@@ -37,6 +45,18 @@ describe("MrzScanService", () => {
       expect(() => {
         mrzScanService.setErrorReporting(mockReportError)
       }).not.toThrow()
+    })
+  })
+
+  describe("scan", () => {
+    it("should turn a manual entry choice on the camera into its own result, not an error", async () => {
+      NativeModules.MrzScannerModule.scan.mockRejectedValueOnce(
+        Object.assign(new Error("User chose to enter the details manually"), {
+          code: "MANUAL_ENTRY",
+        }),
+      )
+
+      await expect(mrzScanService.scan()).resolves.toEqual({ success: false, isManualEntry: true })
     })
   })
 
@@ -200,6 +220,19 @@ describe("MrzScanService", () => {
   })
 
   describe("MRZ parsing", () => {
+    describe("a driving licence's MRZ, converted from its barcode", () => {
+      const license = (expiry: string) =>
+        `DLUSAD1234567<<7<CA<<<<<<<<<<<9001158F${expiry}9<<<<<<<<<<<<<<4DOE<<JANE<MARIE<<<<<<<<<<<<<<<`
+
+      it("is read like an ID card's, so an expired licence shows as expired", () => {
+        expect(mrzScanService.extractMrzData(license("310115"), DocumentType.ID_CARD)).toEqual(
+          expect.objectContaining({ dateOfBirth: "900115", dateOfExpiry: "310115" }),
+        )
+        expect(mrzScanService.isExpired(license("200115"))).toBe(true)
+        expect(mrzScanService.isExpired(license("310115"))).toBe(false)
+      })
+    })
+
     describe("extractMrzData", () => {
       describe("passport format (TD3)", () => {
         const johnMRZ = PASSPORTS.john.mrz
@@ -415,6 +448,40 @@ describe("MrzScanService", () => {
   })
 
   describe("MRZ construction", () => {
+    describe("constructMrzFromManualInput with a camera-read MRZ", () => {
+      it("keeps the issuer, nationality and names of a scanned passport", () => {
+        const scanned = john.mrz.replaceAll(/\s/g, "")
+        const mrz = mrzScanService
+          .constructMrzFromManualInput(
+            "AB1234567",
+            "740812",
+            "320415",
+            DocumentType.PASSPORT,
+            john.mrz,
+          )
+          .replaceAll("\n", "")
+
+        expect(mrz.slice(0, 44)).toBe(scanned.slice(0, 44))
+        expect(mrz.slice(54, 57)).toBe(scanned.slice(54, 57))
+        expect(mrzScanService.parseMRZ(mrz)).toEqual({
+          documentNumber: "AB1234567",
+          dateOfBirth: "740812",
+          dateOfExpiry: "320415",
+        })
+      })
+
+      it("keeps the fillers of an unknown birth day and month in the key", () => {
+        const mrz = mrzScanService.constructMrzFromManualInput(
+          "AB1234567",
+          "74<<<<",
+          "320415",
+          DocumentType.PASSPORT,
+        )
+
+        expect(mrzScanService.parseMRZ(mrz)?.dateOfBirth).toBe("74<<<<")
+      })
+    })
+
     describe("constructMrzFromManualInput", () => {
       describe("passport", () => {
         let mrz: string

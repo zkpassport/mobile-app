@@ -3,23 +3,43 @@ import { type QueryResult, type ProofResult } from "@zkpassport/utils"
 import "react-native-get-random-values"
 import { Bridge, BridgeInterface } from "@obsidion/bridge"
 import { useError } from "@/context/ErrorContext"
+import { reportEvent } from "@/services/EventReportingService"
 import { createWebSocketError } from "@/lib/errorUtils"
 import { WebSocketError, WebSocketErrorSubType } from "@/types/Error"
 import { useSettings } from "./SettingsContext"
 import { useStorage } from "./StorageContext"
 import { BridgeRequestStorage } from "@/services/BridgeRequest"
-import { isOriginTrusted } from "@/lib/trustedOrigin"
+import {
+  checkOriginTrust,
+  createBridgeOriginTracker,
+  resolveWebsiteOrigin,
+  type BridgeOriginTracker,
+  type OriginTrust,
+  type OriginTrustBlocked,
+} from "@/lib/trustedOrigin"
 
 const DOMAIN_VERIFICATION_TIMEOUT = 60000
 const BRIDGE_ORIGIN_REPORT_TIMEOUT = 10000
 const BRIDGE_ORIGIN_POLL_INTERVAL = 250
 
-async function waitForBridgeOrigin(bridge: BridgeInterface): Promise<string | undefined> {
+const DOMAIN_FAILURE_REASONS: Record<OriginTrustBlocked, string> = {
+  "lookup-failed": "the dashboard project lookup failed",
+  "no-project":
+    "the origin differs from the domain and the domain has no verified dashboard project",
+  "origin-not-allowed":
+    "the origin differs from the domain and is not one of the project's allowed origins",
+}
+
+async function waitForBridgeOrigin(
+  bridge: BridgeInterface,
+  tracker: BridgeOriginTracker,
+): Promise<string | undefined> {
   const deadline = Date.now() + BRIDGE_ORIGIN_REPORT_TIMEOUT
-  while (!bridge.origin && Date.now() < deadline) {
+  const origin = () => resolveWebsiteOrigin(bridge.origin, tracker.report())
+  while (!origin() && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, BRIDGE_ORIGIN_POLL_INTERVAL))
   }
-  return bridge.origin
+  return origin()
 }
 
 type WebSocketContextType = {
@@ -36,10 +56,20 @@ type WebSocketContextType = {
     options?: {
       keyPairOverride?: { privateKey: Uint8Array; publicKey: Uint8Array }
       bridgeUrl?: string
+      devMode?: boolean
     },
     onError?: (error: WebSocketError) => void,
-  ) => Promise<void>
+  ) => Promise<BridgeInterface>
   isDomainVerified: boolean
+  domainTrust: OriginTrust | null
+  /** Connects for a request the app can't serve, tells the website why, and disconnects */
+  failRequest: (
+    domain: string,
+    topic: string,
+    pubkeyHex: string,
+    options: { bridgeUrl?: string; devMode?: boolean },
+    message: string,
+  ) => Promise<void>
 }
 
 // Create context
@@ -54,9 +84,11 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [bridge, setBridge] = useState<BridgeInterface | undefined>(undefined)
   const [onBridgeConnectCallbacks, setOnBridgeConnectCallbacks] = useState<(() => void)[]>([])
   const [isDomainVerified, setIsDomainVerified] = useState<boolean>(false)
+  const [domainTrust, setDomainTrust] = useState<OriginTrust | null>(null)
 
   // Store unsubscribe functions for event listeners
   const unsubscribeFunctions = useRef<(() => void)[]>([])
+  const bridgeOriginTrackers = useRef(new WeakMap<BridgeInterface, BridgeOriginTracker>())
   const domainVerificationTimeoutRef = useRef<NodeJS.Timeout | number | null>(null)
 
   // Initialize bridge request storage
@@ -96,7 +128,14 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     data?: any,
     shouldCloseAfter = false,
   ) => {
-    const result = await bridge!.sendMessage(messageType, data)
+    if (!bridge) {
+      throw createWebSocketError(
+        `Cannot send the ${messageType} message: the connection to the website is closed`,
+        WebSocketErrorSubType.MESSAGE_SEND_FAILED,
+        domain,
+      )
+    }
+    const result = await bridge.sendMessage(messageType, data)
     if (shouldCloseAfter) closeConnection()
     return result
   }
@@ -144,31 +183,34 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     domain: string,
     _topic: string,
     pubkeyHex: string,
-    options?: { bridgeUrl?: string },
-  ) => {
+    options?: { bridgeUrl?: string; devMode?: boolean },
+  ): Promise<BridgeInterface> => {
     setIsDomainVerified(false)
+    setDomainTrust(null)
     setDomain(domain)
     setOnBridgeConnectCallbacks([])
 
     const isOriginLocal = /localhost|192\.168\.|127\.0/.test(domain)
     const claimedOrigin = isOriginLocal ? `http://${domain}` : `https://${domain}`
-    const connectionString = `obsidion:${pubkeyHex}?d=${claimedOrigin}`
 
     // Check if we have a previous connection with this pubkey
-    const storedKeyPair = bridgeStorageRef.current.findKeyPairByPubkey(pubkeyHex, domain)
-    const isResumingSession = !!storedKeyPair
+    const storedSession = bridgeStorageRef.current.findSession(pubkeyHex, domain)
+    const isResumingSession = !!storedSession
+
+    // On resume the bridge pins the session to the origin in this string, so use the
+    // origin we verified last time rather than the one the website claims
+    const connectionString = `obsidion:${pubkeyHex}?d=${storedSession?.origin ?? claimedOrigin}`
 
     let _bridge: BridgeInterface
     try {
       // Join bridge and resume existing session if we have a stored keypair
       // Handshake is not sent because session is assumed to be already established
-      if (isResumingSession) {
+      if (storedSession) {
         _bridge = await Bridge.join(connectionString, {
           resume: true,
-          keyPair: storedKeyPair,
+          keyPair: storedSession.keyPair,
           bridgeUrl: options?.bridgeUrl,
           originOnConnect: true,
-          pinOrigin: false,
         })
         console.info("Successfully resumed bridge session")
       } else {
@@ -194,6 +236,8 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       throw wsError
     }
     setBridge(_bridge)
+    const originTracker = createBridgeOriginTracker()
+    bridgeOriginTrackers.current.set(_bridge, originTracker)
 
     // Clear any existing event listeners before setting up new ones
     unsubscribeFunctions.current.forEach((unsubscribe) => {
@@ -206,6 +250,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     unsubscribeFunctions.current = []
 
     // Set up event listeners and store unsubscribe functions
+    unsubscribeFunctions.current.push(_bridge.onRawMessage(originTracker.onRawMessage))
     unsubscribeFunctions.current.push(
       _bridge.onConnect(async () => {
         console.info("WebSocket: Bridge connected")
@@ -220,14 +265,12 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
     domainVerificationTimeoutRef.current = setTimeout(async () => {
       if (!_bridge.isSecureChannelEstablished()) {
-        console.error(
-          "There was an issue verifying the connection to the website. Please try again.",
-        )
+        // The user sees this message; the subtype tells the report that it timed out
         const wsError = createWebSocketError(
-          "Domain verification timed out",
+          "There was an issue verifying the connection to the website. Please try again.",
           WebSocketErrorSubType.DOMAIN_VERIFICATION_TIMEOUT,
           domain,
-          { showUser: false },
+          { bridgeConnected: _bridge.isBridgeConnected(), bridgeOrigin: originTracker.report() },
         )
         await reportError(wsError, null, currentPassport)
         closeConnection()
@@ -248,20 +291,38 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
 
         // Trust the bridge-reported real origin (server-observed Origin header)
-        const realOrigin = await waitForBridgeOrigin(_bridge)
-        const trusted = await isOriginTrusted(realOrigin, domain)
-        setIsDomainVerified(trusted)
+        const realOrigin = await waitForBridgeOrigin(_bridge, originTracker)
+        const trust = await checkOriginTrust(realOrigin, domain)
+        setIsDomainVerified(trust.trusted)
+        setDomainTrust(trust)
 
-        if (trusted) {
-          await bridgeStorageRef.current.storeBridgeKeyPair(_bridge, pubkeyHex, domain)
+        if (trust.trusted) {
+          await bridgeStorageRef.current.storeSession(_bridge, pubkeyHex, domain, realOrigin)
           console.info("Stored bridge keypair for future resume")
+        } else if (options?.devMode) {
+          console.warn(`Dev mode: origin ${realOrigin} is not trusted for domain ${domain}`)
+        } else if (trust.status === "unverified") {
+          console.warn(`No origin to verify for domain ${domain}: ${trust.outcome}`)
+          reportEvent(
+            "domain_unverified",
+            { domain, outcome: trust.outcome, bridge_origin: originTracker.report() },
+            pubkeyHex,
+          )
         } else {
-          console.error(`Origin ${realOrigin} is not trusted for domain ${domain}`)
+          console.warn(`Origin ${realOrigin} is not trusted for domain ${domain}: ${trust.outcome}`)
           const wsError = createWebSocketError(
-            "Domain verification failed: the website's origin does not match the requested domain and is not an allowed origin",
-            WebSocketErrorSubType.DOMAIN_VERIFICATION_FAILED,
+            `Domain verification failed: ${DOMAIN_FAILURE_REASONS[trust.outcome]}`,
+            trust.outcome === "lookup-failed"
+              ? WebSocketErrorSubType.DOMAIN_VERIFICATION_LOOKUP_FAILED
+              : WebSocketErrorSubType.DOMAIN_VERIFICATION_FAILED,
             domain,
-            { realOrigin },
+            {
+              outcome: trust.outcome,
+              realOrigin: realOrigin ?? null,
+              originHost: trust.originHost,
+              domainHost: trust.domainHost,
+              bridgeOrigin: originTracker.report(),
+            },
           )
           await reportError(wsError, null, currentPassport)
           closeConnection()
@@ -277,22 +338,65 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     )
     unsubscribeFunctions.current.push(
       _bridge.onError(async (error: any) => {
+        // The bridge reports some errors as plain strings
+        const bridgeError: Error = typeof error === "string" ? new Error(error) : error
+
         // Ignore this error: it's caused by the user pressing cancel before a secure channel is established,
         // resulting in a cancel event message being sent before it's possible to send messages
-        if (error.message.includes("Secure channel not established")) return
+        if (bridgeError.message?.includes("Secure channel not established")) return
 
         // NOTE: Initial connection errors (i.e. unable to connect to the bridge) are also caught here
-        console.error(`A website connection error occured: ${error?.message ?? error}`)
+        // Not console.error: that would send a second report next to the typed one below
+        console.warn(`A website connection error occured: ${bridgeError.message ?? bridgeError}`)
+
+        // A stored session that no longer works would fail again on every rescan,
+        // so drop it and let the next scan connect fresh
+        if (isResumingSession) {
+          await bridgeStorageRef.current.remove(pubkeyHex, domain)
+        }
+
         const wsError = createWebSocketError(
           "WebSocket bridge error",
           WebSocketErrorSubType.BRIDGE_ERROR,
           domain,
-          error,
+          bridgeError,
         )
         await reportError(wsError, null, currentPassport)
         closeConnection()
       }),
     )
+    return _bridge
+  }
+
+  const failRequest = async (
+    domain: string,
+    topic: string,
+    pubkeyHex: string,
+    options: { bridgeUrl?: string; devMode?: boolean },
+    message: string,
+  ) => {
+    const _bridge = await scan(domain, topic, pubkeyHex, options)
+    const deadline = Date.now() + DOMAIN_VERIFICATION_TIMEOUT
+    while (!_bridge.isSecureChannelEstablished()) {
+      if (Date.now() > deadline) throw new Error("The website did not connect in time")
+      await new Promise((resolve) => setTimeout(resolve, BRIDGE_ORIGIN_POLL_INTERVAL))
+    }
+    try {
+      // Why a request failed says something about the user's IDs: only the website the request
+      // names is told, once its origin is verified
+      if (!options.devMode) {
+        const tracker = bridgeOriginTrackers.current.get(_bridge) ?? createBridgeOriginTracker()
+        const trust = await checkOriginTrust(await waitForBridgeOrigin(_bridge, tracker), domain)
+        if (!trust.trusted) {
+          console.warn(`Request failure not sent: origin not trusted (${trust.outcome})`)
+          return
+        }
+      }
+      await _bridge.sendMessage("error", { error: message })
+    } finally {
+      closeConnection()
+      _bridge.close()
+    }
   }
 
   return (
@@ -300,12 +404,14 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       value={{
         scan,
         isDomainVerified,
+        domainTrust,
         notifyAccept,
         notifyReject,
         notifyError,
         notifyProof,
         notifyDone,
         closeConnection,
+        failRequest,
       }}
     >
       {children}

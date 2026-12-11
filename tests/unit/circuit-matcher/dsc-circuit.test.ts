@@ -2,6 +2,7 @@ import { PASSPORTS } from "../../../assets/mock-data/passport"
 import circuitManifest from "../../fixtures/circuit-manifest.json"
 import certificatesManifest from "../../fixtures/certificates.json"
 import { DSC, PackagedCertificate } from "@zkpassport/utils"
+import type { RegistryClient } from "@zkpassport/registry"
 import { getSodSignatureAlgorithmHashAlgorithm } from "@/lib/circuit-matcher"
 
 // Mock getCscaForPassport using doMock (needed for proper ES module mocking)
@@ -19,20 +20,15 @@ jest.doMock("@zkpassport/utils", () => {
 // Import after mocking
 const { getDSCCircuit } = require("@/lib/circuit-matcher")
 
-const mockGetCertificates = jest.fn()
 const mockGetPackagedCircuit = jest.fn()
 const mockGetCircuitManifest = jest.fn()
-jest.mock("@zkpassport/registry", () => ({
-  RegistryClient: jest.fn().mockImplementation(() => ({
-    getCertificates: mockGetCertificates,
-    getPackagedCircuit: mockGetPackagedCircuit,
-    getCircuitManifest: mockGetCircuitManifest,
-  })),
-}))
+const registryClient = {
+  getPackagedCircuit: mockGetPackagedCircuit,
+  getCircuitManifest: mockGetCircuitManifest,
+} as unknown as RegistryClient
 
 describe("getDSCCircuit", () => {
   beforeAll(() => {
-    mockGetCertificates.mockResolvedValue(certificatesManifest)
     mockGetCircuitManifest.mockResolvedValue(circuitManifest)
     mockGetPackagedCircuit.mockImplementation((circuitName) => {
       return {
@@ -58,13 +54,23 @@ describe("getDSCCircuit", () => {
   })
 
   it("should get the right circuit for a passport with RSA 2048 bits and SHA-256", async () => {
-    const dscCircuit = await getDSCCircuit(PASSPORTS.john, circuitManifest)
+    const dscCircuit = await getDSCCircuit(
+      PASSPORTS.john,
+      circuitManifest,
+      certificatesManifest,
+      registryClient,
+    )
     expect(dscCircuit).not.toBeNull()
     expect(dscCircuit?.name).toBe("sig_check_dsc_tbs_700_rsa_pkcs_2048_sha256")
   })
 
   it("should get the right circuit for a passport with ECDSA P-256 and SHA-256", async () => {
-    const dscCircuit = await getDSCCircuit(PASSPORTS.mary, circuitManifest)
+    const dscCircuit = await getDSCCircuit(
+      PASSPORTS.mary,
+      circuitManifest,
+      certificatesManifest,
+      registryClient,
+    )
     expect(dscCircuit).not.toBeNull()
     expect(dscCircuit?.name).toBe("sig_check_dsc_tbs_700_ecdsa_nist_p256_sha256")
   })
@@ -108,7 +114,12 @@ describe("getDSCCircuit", () => {
         hash_algorithm: "SHA-512",
       } as PackagedCertificate
     })
-    const dscCircuit = await getDSCCircuit(PASSPORTS.john, circuitManifest)
+    const dscCircuit = await getDSCCircuit(
+      PASSPORTS.john,
+      circuitManifest,
+      certificatesManifest,
+      registryClient,
+    )
     expect(dscCircuit).not.toBeNull()
     expect(dscCircuit?.name).toBe("sig_check_dsc_tbs_700_rsa_pkcs_2048_sha256")
   })

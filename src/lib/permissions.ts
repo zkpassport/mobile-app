@@ -17,7 +17,7 @@ export const checkCameraPermission = async () => {
     Alert.alert(t("permissions.cameraTitle"), t("permissions.cameraMessage"), [
       { text: t("cancel"), style: "cancel" },
       {
-        text: t("settings"),
+        text: t("settings.settings.title"),
         onPress: () =>
           Platform.OS === "ios" ? Linking.openURL("app-settings:") : Linking.openSettings(),
       },
@@ -85,7 +85,7 @@ export const checkBiometricPermission = async () => {
     Alert.alert(t("permissions.biometricTitle"), t("permissions.biometricNotEnrolled"), [
       { text: t("cancel"), style: "cancel" },
       {
-        text: t("settings"),
+        text: t("settings.settings.title"),
         onPress: () =>
           Platform.OS === "ios" ? Linking.openURL("app-settings:") : Linking.openSettings(),
       },

@@ -36,10 +36,6 @@ class MRZTextOverlayView: UIView {
 
     // MARK: - Paint Objects
 
-    private lazy var textPaint: UIFont = {
-        return UIFont.monospacedSystemFont(ofSize: calculatedTextSize, weight: .regular)
-    }()
-
     private lazy var textColor: UIColor = {
         // Semi-transparent configured color (similar to Android alpha 220/255)
         let hex = MRZScanConfig.overlayTextColor
@@ -144,19 +140,6 @@ class MRZTextOverlayView: UIView {
 
         if MRZScanConfig.enableDebugLogging {
             print("MRZTextOverlayView: MRZ overlay cleared, showing placeholder")
-        }
-
-        setNeedsDisplay()
-    }
-
-    /// Manually control placeholder visibility
-    func setPlaceholderVisible(_ visible: Bool) {
-        guard showPlaceholder != visible else { return }
-
-        showPlaceholder = visible
-
-        if MRZScanConfig.enableDebugLogging {
-            print("MRZTextOverlayView: Placeholder visibility set to: \(visible)")
         }
 
         setNeedsDisplay()

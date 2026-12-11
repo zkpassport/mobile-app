@@ -5,13 +5,13 @@
   },
   "build": {
     "base": {
-      "node": "22.11.0",
+      "node": "22.23.4",
       "resourceClass": "large",
       "android": {
         "image": "ubuntu-24.04-jdk-17-ndk-r27b"
       },
       "ios": {
-        "image": "macos-sequoia-15.6-xcode-26.0"
+        "image": "macos-tahoe-26.5-xcode-26.6"
       }
     },
     "development": {

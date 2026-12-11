@@ -1,9 +1,10 @@
 import React from "react"
-import { View, Text, StyleSheet, Platform, Linking, Image } from "react-native"
+import { View, Text, StyleSheet, Image } from "react-native"
 import { useTranslation } from "react-i18next"
 import { PrimaryButton } from "./ui/Buttons/PrimaryButton"
 import { useHideTabBar } from "@/context/TabBarVisibilityContext"
 import { InfoContainer } from "./ui/Cards/InfoContainer"
+import { openAppStore } from "@/lib"
 
 export type UpdateModalViewProps = {
   requiredVersion: string
@@ -12,15 +13,6 @@ export type UpdateModalViewProps = {
 const UpdateModalView: React.FC<UpdateModalViewProps> = ({ requiredVersion }) => {
   const { t } = useTranslation()
   useHideTabBar(true)
-
-  const openStore = () => {
-    const appStoreUrl =
-      Platform.OS === "ios"
-        ? "https://apps.apple.com/app/zkpassport/id6477371975"
-        : "https://play.google.com/store/apps/details?id=app.zkpassport.zkpassport"
-
-    Linking.openURL(appStoreUrl)
-  }
 
   return (
     <View style={styles.container}>
@@ -50,7 +42,7 @@ const UpdateModalView: React.FC<UpdateModalViewProps> = ({ requiredVersion }) =>
 
         {/* Button Section */}
         <View style={styles.buttonWrapper}>
-          <PrimaryButton text={t("updates.update")} onPress={openStore} primary />
+          <PrimaryButton text={t("updates.update")} onPress={openAppStore} primary />
         </View>
       </View>
     </View>

@@ -15,11 +15,10 @@ import { Colors } from "@/constants/Colors"
 import { useError } from "@/context/ErrorContext"
 import { useSettings } from "@/context/SettingsContext"
 import { ToggleCard } from "@/components/ui/Cards"
-import { FaceMatchService } from "@/services/facematch/facematch"
+import { removeStoredFaceMatchAttestations } from "@/services/facematch/facematch"
 import { BridgeRequestStorage } from "@/services/BridgeRequest"
 import { DiskStorageService } from "@/services/StorageService"
 import { clearCachedCircuitManifest } from "@/lib/circuit-matcher"
-import AppAttest from "../../../modules/app-attest-module"
 import { useRouter } from "expo-router"
 import { clearTempFiles, getVersion } from "@/lib"
 import { ArchiveIcon } from "@/assets/images/icons/ArchiveIcon"
@@ -70,20 +69,14 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
     clearBaseProofs()
     // Also clear the circuit manifest from cache
     await clearCachedCircuitManifest()
-    // Also clear the facematch cache
     try {
       // Clear the temp files (which might include some rest of the low memory prover mmap files)
       await clearTempFiles()
-      // Also clear the facematch cach
-      const storage = new DiskStorageService()
-      const bridgeRequestStorage = new BridgeRequestStorage(storage)
+      const bridgeRequestStorage = new BridgeRequestStorage(new DiskStorageService())
       await bridgeRequestStorage.clear()
-      const facematch = new FaceMatchService({ storage, appAttest: AppAttest })
-      for (const passport of settings.passports) {
-        await facematch.removeKeyId(passport.id)
-      }
+      await removeStoredFaceMatchAttestations(settings.passports.map((p) => p.id))
     } catch (error) {
-      console.error("Error clearing facematch cache:", error)
+      console.error("Error clearing cache:", error)
     }
   }
 

@@ -5,10 +5,11 @@ import {
   getIntegrityCheckCircuitInputs,
   ProofResult,
 } from "@zkpassport/utils"
+import type { RegistryClient } from "@zkpassport/registry"
 import { getIntegrityCheckCircuit } from "@/lib/circuit-matcher"
 import { setupCircuit, generateProof } from "@/lib/noir"
 import { getIntegrityToDisclosureSalts, needsLowMemoryProver } from "@/lib"
-import { CircuitError, CircuitErrorSubType } from "@/types/Error"
+import { CircuitError, CircuitErrorSubType, ZKPassportError } from "@/types/Error"
 import {
   IntegrityErrors,
   onProgressEvents,
@@ -35,8 +36,9 @@ export class IntegrityProofService {
   public async safeGetIntegrityCheckCircuit(
     passport: PassportViewModel,
     circuitManifest: CircuitManifest,
+    registryClient: RegistryClient,
   ): Promise<PackagedCircuit> {
-    const circuit = await getIntegrityCheckCircuit(passport, circuitManifest)
+    const circuit = await getIntegrityCheckCircuit(passport, circuitManifest, registryClient)
     if (!circuit) {
       throw new CircuitError(
         CircuitErrorSubType.CircuitNotFound,
@@ -50,17 +52,13 @@ export class IntegrityProofService {
     return circuit
   }
 
-  private async setupIntegrityCheckCircuit(
-    circuit: PackagedCircuit,
-    forceLowMemoryProver: boolean,
-  ): Promise<string> {
+  private async setupIntegrityCheckCircuit(circuit: PackagedCircuit): Promise<string> {
     try {
-      const circuitId = await setupCircuit(
-        circuit,
-        needsLowMemoryProver(circuit.size) || forceLowMemoryProver,
-      )
+      const circuitId = await setupCircuit(circuit, needsLowMemoryProver(circuit.size))
       return circuitId as any
     } catch (error) {
+      // An error that already says what went wrong keeps its own type.
+      if (error instanceof ZKPassportError) throw error
       throw new CircuitError(
         CircuitErrorSubType.ProofGenerationFailed,
         IntegrityErrors.CircuitSetupFailed,
@@ -119,17 +117,14 @@ export class IntegrityProofService {
    * Generates integrity check proof
    */
   public async generateIntegrityCheckProof(params: ProofGenerationParams): Promise<ProofResult> {
-    const {
-      passport,
-      salt,
-      circuitManifest,
-      forceLowMemoryProver = false,
-      onProgress,
-      updateSettings,
-    } = params
+    const { passport, salt, circuitManifest, registryClient, onProgress, updateSettings } = params
 
     // Get integrity check circuit
-    const integrityCheckCircuit = await this.safeGetIntegrityCheckCircuit(passport, circuitManifest)
+    const integrityCheckCircuit = await this.safeGetIntegrityCheckCircuit(
+      passport,
+      circuitManifest,
+      registryClient,
+    )
 
     // Update progress
     if (updateSettings) {
@@ -151,10 +146,7 @@ export class IntegrityProofService {
     }
 
     // Setup circuit
-    const integrityCheckCircuitId = await this.setupIntegrityCheckCircuit(
-      integrityCheckCircuit,
-      forceLowMemoryProver,
-    )
+    const integrityCheckCircuitId = await this.setupIntegrityCheckCircuit(integrityCheckCircuit)
 
     // Generate circuit inputs
     const integrityCheckCircuitInputs = await this.safeGetIntegrityCheckCircuitInputs(

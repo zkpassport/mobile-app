@@ -9,10 +9,8 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
-import com.facebook.react.bridge.WritableMap
 import app.zkpassport.zkpassport.mrzscan.CameraActivity
 import app.zkpassport.zkpassport.mrzscan.IntentData
-import org.jmrtd.lds.icao.MRZInfo
 
 class MrzScannerModule(private val reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
 
@@ -24,13 +22,10 @@ class MrzScannerModule(private val reactContext: ReactApplicationContext) : Reac
                 when (resultCode) {
                     Activity.RESULT_OK -> {
                         val mrz = data?.getSerializableExtra(IntentData.KEY_MRZ) as? String
-                        val confidence = data?.getFloatExtra(IntentData.KEY_CONFIDENCE, 0f) ?: 0f
 
                         if (mrz != null) {
-                            // Create a result map with MRZ info and confidence
                             val result = Arguments.createMap().apply {
                                 putString("mrz", mrz)
-                                putDouble("confidence", confidence.toDouble())
                             }
                             promise?.resolve(result)
                         } else {
@@ -43,6 +38,9 @@ class MrzScannerModule(private val reactContext: ReactApplicationContext) : Reac
                     IntentData.RESULT_CODE_TIMEOUT -> {
                         // MRZ scan timeout reached (60 seconds)
                         promise?.reject("TIMEOUT", "MRZ scan timeout - no code detected within 60 seconds")
+                    }
+                    IntentData.RESULT_CODE_MANUAL_ENTRY -> {
+                        promise?.reject("MANUAL_ENTRY", "User chose to enter the details manually")
                     }
                 }
             }
@@ -68,6 +66,6 @@ class MrzScannerModule(private val reactContext: ReactApplicationContext) : Reac
             }
         }
         
-        currentActivity?.startActivityForResult(intent, 1)
+        reactApplicationContext.currentActivity?.startActivityForResult(intent, 1)
     }
 }

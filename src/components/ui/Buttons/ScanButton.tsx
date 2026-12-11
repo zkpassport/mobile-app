@@ -1,5 +1,5 @@
 import { LinearGradient } from "expo-linear-gradient"
-import { TouchableOpacity, View, StyleSheet, Text, Platform } from "react-native"
+import { TouchableOpacity, View, StyleSheet, Text } from "react-native"
 import { TabConfig } from "@/context/TabBarContext"
 import { useTranslation } from "react-i18next"
 
@@ -36,7 +36,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "flex-end",
     paddingBottom: 16,
-    transform: Platform.OS === "ios" ? [{ translateY: 30 }] : [], // TODO: I dont like this, but it works.
   },
   middleTabButton: {
     width: 70,

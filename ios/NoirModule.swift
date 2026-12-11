@@ -60,15 +60,14 @@ class NoirModule: NSObject {
   var swoir = Swoir(backend: Swoirenberg.self)
   var circuits: [String: Circuit] = [:]
 
-  static let maxSrsCircuitSize: UInt32 = 1_048_576 // 2^20
   static var globalSrsNumPoints: UInt32 = 0
   static let srsLock = NSLock()
 
-  static func setupGlobalSrsIfNeeded(srsPath: String?) throws -> UInt32 {
+  static func setupGlobalSrsIfNeeded(srsPath: String, circuitSize: UInt32) throws -> UInt32 {
     srsLock.lock()
     defer { srsLock.unlock() }
     if globalSrsNumPoints == 0 {
-      globalSrsNumPoints = try Swoirenberg.setup_srs(circuit_size: maxSrsCircuitSize, srs_path: srsPath)
+      globalSrsNumPoints = try Swoirenberg.setup_srs(circuit_size: circuitSize, srs_path: srsPath)
     }
     return globalSrsNumPoints
   }
@@ -130,13 +129,6 @@ class NoirModule: NSObject {
     }
   }
 
-  func getLocalSrsPath() -> String? {
-    // The srs file is assumed to be named "srs_21.local" and located in the ios folder
-    // and added to the app bundle (c.f. readme for more info)
-    let path = Bundle.main.path(forResource: "srs_21.local", ofType: nil)
-    return path
-  }
-
   func getFreeDiskSpace() -> UInt64 {
     do {
       let fileURL = URL(fileURLWithPath: NSHomeDirectory() as String)
@@ -150,8 +142,8 @@ class NoirModule: NSObject {
     return 0
   }
 
-  @objc(setupCircuit:size:lowMemoryMode:resolve:reject:)
-  func setupCircuit(_ circuitData: String, size: Int, lowMemoryMode: Bool = false, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+  @objc(setupCircuit:size:lowMemoryMode:srsPath:srsCircuitSize:resolve:reject:)
+  func setupCircuit(_ circuitData: String, size: Int, lowMemoryMode: Bool = false, srsPath: String, srsCircuitSize: Int, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     // Run circuit setup in background thread
     DispatchQueue.global(qos: .userInitiated).async {
       autoreleasepool {
@@ -164,11 +156,7 @@ class NoirModule: NSObject {
             return
           }
           
-          // Get local srs path
-          let localSrs = self.getLocalSrsPath()
-          
-          // Setup SRS in background
-          circuit.num_points = try NoirModule.setupGlobalSrsIfNeeded(srsPath: localSrs)
+          circuit.num_points = try NoirModule.setupGlobalSrsIfNeeded(srsPath: srsPath, circuitSize: UInt32(srsCircuitSize))
           
           DispatchQueue.main.async {
             resolve(["circuitId": circuitId])
@@ -176,7 +164,7 @@ class NoirModule: NSObject {
         } catch {
           print("Error", error)
           DispatchQueue.main.async {
-            reject("CIRCUIT_SETUP_ERROR", "Error setting up the circuit", error)
+            reject("CIRCUIT_SETUP_ERROR", "Error setting up the circuit: \(error)", error)
           }
         }
       }
@@ -229,7 +217,8 @@ class NoirModule: NSObject {
         } catch {
           print("Error", error)
           DispatchQueue.main.async {
-            reject("PROOF_GENERATION_ERROR", "Error generating the proof", error)
+            // A Swift error reaches JavaScript without its text, so the text goes in the message
+            reject("PROOF_GENERATION_ERROR", "Error generating the proof: \(error)", error)
           }
         }
       }

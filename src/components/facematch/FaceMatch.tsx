@@ -1,5 +1,6 @@
 import { StatusBar } from "expo-status-bar"
 import {
+  ActivityIndicator,
   StyleSheet,
   Text,
   View,
@@ -10,8 +11,9 @@ import {
   SafeAreaView,
   Dimensions,
 } from "react-native"
-import { useEffect, useRef, useState, useCallback, useMemo } from "react"
+import { useEffect, useEffectEvent, useRef, useState, useCallback, useMemo } from "react"
 import { useCameraPermissions } from "expo-camera"
+import { useKeepAwake } from "expo-keep-awake"
 import * as Haptics from "expo-haptics"
 import FaceMatchCamera from "./FaceMatchCamera"
 import { SegmentedRing } from "./SegmentedRing"
@@ -19,10 +21,10 @@ import { DirectionalArrowOverlay } from "./DirectionalArrowOverlay"
 // import { FaceCrosshair } from "./FaceCrosshair"
 // import { RoundedFrameWithBrackets } from "./RoundedFrameWithBrackets"
 // import { MoveArrows } from "./MoveArrows"
-import { FacematchMode, PassportViewModel } from "@zkpassport/utils"
-import { CosineScore } from "@/services/facematch/asn"
+import { FacematchMode } from "@zkpassport/utils"
 import { Faceprint } from "@/services/facematch/facematch"
-import { FaceMatchMetrics } from "@/types/Error"
+import type { FaceScan } from "@/services/facematch/attestation"
+import { createOperationTimer } from "@/services/TimingService"
 import { useTranslation } from "react-i18next"
 import {
   cosine,
@@ -60,12 +62,7 @@ import { CloseButton } from "@/components/ui/Buttons"
 import { AlertModal } from "@/components/Modals/AlertModal"
 import { Trans } from "react-i18next"
 import { calculateMetrics } from "@/services/facematch/utils"
-import {
-  analyzeFaceDetectionFromUri,
-  analyzeFaceEmbeddingFromUri,
-  cleanupSessions,
-  initSessions,
-} from "modules/facematch"
+import { analyzeFaceDetectionFromUri, analyzeFaceEmbeddingFromUri } from "modules/facematch"
 import {
   FacialLandmarks,
   GazeIndicator,
@@ -78,31 +75,78 @@ import { useSettings } from "@/context/SettingsContext"
 import { RoundedFrameWithBrackets } from "./RoundedFrameWithBrackets"
 import { FaceMatchSuccess } from "./FaceMatchSuccess"
 import { InfoContainer } from "../ui/Cards"
+import { HorizontalProgress } from "@/components/AccessRequest/HorizontalProgress"
+import { useDownloadStalled } from "@/hooks/useDownloadStalled"
+import {
+  faceMatchModelsOnDisk,
+  ensureFaceMatchModels,
+  FaceMatchModelPaths,
+  restartFaceMatchModelsDownload,
+  FACEMATCH_MODELS_MB,
+} from "@/services/facematch/models"
+import { closeFaceMatchSessions, openFaceMatchSessions } from "@/services/facematch/sessions"
+import { RemoteFileError, RemoteFileErrorCode } from "@/lib/remoteFile"
+import { reportEvent } from "@/services/EventReportingService"
+import { useError } from "@/context/ErrorContext"
+import { createCameraError, isSelfRecoveringCameraError } from "@/lib/errorUtils"
+import type { PassportViewModel } from "@zkpassport/utils"
+import {
+  createFaceMatchAnalysisError,
+  type FaceMatchAnalysisStage,
+} from "@/services/facematch/analysisError"
+
+type ModelError = RemoteFileErrorCode | "session_failed" | "reference_failed"
+
+const MODEL_ERROR_TEXT: Record<ModelError, string> = {
+  no_space: "facematch.download.noSpace",
+  download_failed: "facematch.download.failed",
+  size_mismatch: "facematch.download.failed",
+  session_failed: "somethingWentWrong",
+  reference_failed: "somethingWentWrong",
+}
 
 export default function FaceMatch({
+  referencePhoto,
   passport,
   onComplete,
-  mode = "regular",
+  mode,
   onCancel,
-  faceMatchTimer,
+  requestId,
+  onboarding = false,
 }: {
-  passport: PassportViewModel
-  onComplete: (
-    dg2Faceprint: Faceprint,
-    cosineAvgSimilarity: CosineScore,
-    cosineThreshold: CosineScore,
-    metrics: FaceMatchMetrics,
-  ) => void
-  mode?: FacematchMode
-  onCancel: (metrics: FaceMatchMetrics) => void
-  faceMatchTimer?: {
-    startSubOperation: (name: string) => void
-    endSubOperation: (name: string) => void
-  } | null
+  /** The photo to match the live face against, base64 */
+  referencePhoto: string
+  /** The ID the photo comes from, attached to error reports */
+  passport?: PassportViewModel
+  onComplete: (scan: FaceScan) => void
+  mode: FacematchMode
+  onCancel: () => void
+  requestId?: string | null
+  onboarding?: boolean
 }) {
+  useKeepAwake("facematch")
   const { t } = useTranslation()
+  const { reportError } = useError()
+  const [faceMatchTimer] = useState(() => createOperationTimer("face_match"))
   const cameraRef = useRef<Camera | null>(null)
+  // A live failure repeats on every frame, so each stage is reported once per scan
+  const reportedStagesRef = useRef(new Set<FaceMatchAnalysisStage>())
+  const reportAnalysisError = useEffectEvent((stage: FaceMatchAnalysisStage, error: unknown) => {
+    if (reportedStagesRef.current.has(stage)) return
+    reportedStagesRef.current.add(stage)
+    void reportError(createFaceMatchAnalysisError(stage, error), null, passport)
+  })
   const [permission, requestPermission] = useCameraPermissions()
+  const [modelPaths, setModelPaths] = useState<FaceMatchModelPaths | null>(null)
+  const [modelsOnDisk, setModelsOnDisk] = useState<boolean | null>(null)
+  const [modelProgress, setModelProgress] = useState(0)
+  const [modelError, setModelError] = useState<ModelError | null>(null)
+  const [modelAttempt, setModelAttempt] = useState(0)
+  const [isDownloadStalled, retryDownload] = useDownloadStalled(
+    modelProgress,
+    modelsOnDisk === false && !modelError,
+    restartFaceMatchModelsDownload,
+  )
   const [cosineScore, setCosineScore] = useState<number | null>(null)
   const matchWindowRef = useRef<boolean[]>([])
   const matchHistoryRef = useRef<number[]>([])
@@ -113,6 +157,7 @@ export default function FaceMatch({
   const ringProgressAnim = useRef(new Animated.Value(0)).current
   const runningRef = useRef<boolean>(false)
   const completedRef = useRef<boolean>(false)
+  const isUnmountedRef = useRef<boolean>(false)
   const nextTimeoutRef = useRef<number | null>(null)
   const cameraReadyRef = useRef<boolean>(false)
   const captureCountRef = useRef<number>(0) // Track capture count for embedding throttling
@@ -336,22 +381,22 @@ export default function FaceMatch({
 
   // Handle cancel with current metrics
   const handleCancel = useCallback(() => {
+    // After a match the scan is already reported as completed
+    if (completedRef.current) return
     // Calculate metrics from collected data
     const metrics = calculateMetrics(matchHistoryRef.current, poseHistoryRef.current)
     metrics.mode = mode
-    metrics.completed = false
-    onCancel(metrics)
-  }, [mode, onCancel])
+    reportEvent("face_match_cancelled", { ...metrics, onboarding }, requestId, {
+      operationTiming: faceMatchTimer.end(),
+    })
+    onCancel()
+  }, [mode, onCancel, requestId, faceMatchTimer, onboarding])
 
   // Handle timeout modal close
   const handleTimeoutClose = useCallback(() => {
     setShowTimeoutModal(false)
-    // Calculate metrics from collected data
-    const metrics = calculateMetrics(matchHistoryRef.current, poseHistoryRef.current)
-    metrics.mode = mode
-    metrics.completed = false
-    onCancel(metrics)
-  }, [mode, onCancel])
+    handleCancel()
+  }, [handleCancel])
 
   // Add listener to track animated progress value
   useEffect(() => {
@@ -416,7 +461,7 @@ export default function FaceMatch({
             isLivenessRef.current = true
             setIsLiveness(true)
             resetLivenessProgress()
-            faceMatchTimer?.startSubOperation("liveness_check")
+            faceMatchTimer.startSubOperation("liveness_check")
           }
           return
         }
@@ -536,7 +581,7 @@ export default function FaceMatch({
       if (shouldComplete) {
         // End liveness sub-timer if it was started
         if (isLivenessRef.current) {
-          faceMatchTimer?.endSubOperation("liveness_check")
+          faceMatchTimer.endSubOperation("liveness_check")
         }
 
         // Calculate metrics from collected data
@@ -556,7 +601,6 @@ export default function FaceMatch({
         // Calculate comprehensive metrics
         const metrics = calculateMetrics(matchHistoryRef.current, poseHistoryRef.current)
         metrics.mode = mode
-        metrics.completed = true
 
         cameraReadyRef.current = false
         Animated.timing(ringProgressAnim, {
@@ -567,7 +611,19 @@ export default function FaceMatch({
         }).start(() => {
           // Wait a bit to show the animation before calling onComplete
           setTimeout(() => {
-            onComplete(referenceEmbedding, cosineAvgSimilarity, COSINE_SCORE_THRESHOLD, metrics)
+            // A screen that closed during the animation must not attest or navigate anymore
+            if (isUnmountedRef.current) return
+            reportEvent(
+              "face_match_completed",
+              { ...metrics, matched: cosineAvgSimilarity >= COSINE_SCORE_THRESHOLD, onboarding },
+              requestId,
+              { operationTiming: faceMatchTimer.end() },
+            )
+            onComplete({
+              faceprint: referenceEmbedding,
+              cosineAvgSimilarity,
+              cosineThreshold: COSINE_SCORE_THRESHOLD,
+            })
           }, 1500)
         })
 
@@ -598,53 +654,69 @@ export default function FaceMatch({
       segmentsTotal,
       debugEnabled,
       onComplete,
+      requestId,
+      faceMatchTimer,
+      onboarding,
     ],
   )
 
-  // Initialize model sessions once on mount
+  // The models are downloaded on first use; the sessions open once they are on disk.
   useEffect(() => {
+    let cancelled = false
     ;(async () => {
+      setModelError(null)
+      setModelProgress(0)
+      const startedAt = Date.now()
       try {
-        console.log("[FaceMatch] Initializing model sessions...")
-        const initStart = Date.now()
-        const DETECTOR_MODEL = "scrfd_2.5g_bnkps.ort"
-        const RECOGNITION_MODEL = "arcface.ort"
+        // Checked first so the download screen only shows when there is a download
+        const pathsOnDisk = await faceMatchModelsOnDisk()
+        if (!cancelled) setModelsOnDisk(!!pathsOnDisk)
+        const paths =
+          pathsOnDisk ??
+          (await ensureFaceMatchModels((fraction) => {
+            if (!cancelled) setModelProgress(fraction)
+          }))
+        if (cancelled) return
+        // The camera screen can show before the sessions are ready, so only a
+        // real download keeps the user waiting.
+        setModelsOnDisk(true)
 
-        const result = await initSessions(DETECTOR_MODEL, RECOGNITION_MODEL)
-        const initTime = Date.now() - initStart
-
-        const parsed = JSON.parse(result || "{}")
-        if (parsed.error) {
-          console.error("[FaceMatch] Failed to initialize sessions:", parsed.error)
+        await openFaceMatchSessions(paths)
+        if (!cancelled) setModelPaths(paths)
+      } catch (e) {
+        if (e instanceof RemoteFileError) {
+          // Being offline or out of storage is a normal situation, not a bug to report
+          console.warn(`[FaceMatch] Model download failed (${e.code}): ${e.message}`)
+          reportEvent(
+            "face_match_download_failed",
+            { reason: e.code, duration_ms: Date.now() - startedAt },
+            requestId,
+          )
+          if (!cancelled) setModelError(e.code)
         } else {
-          console.log(`[FaceMatch] Sessions initialized successfully in ${initTime}ms`)
+          const detail = e instanceof Error ? e.message : String(e)
+          console.error(`[FaceMatch] Failed to open the model sessions: ${detail}`)
+          if (!cancelled) setModelError("session_failed")
         }
-      } catch (e: any) {
-        console.error("[FaceMatch] Error initializing sessions:", e)
       }
     })()
-
     return () => {
-      // Cleanup sessions on unmount
-      console.log("[FaceMatch] Cleaning up model sessions...")
-      cleanupSessions()
-        .then((result) => {
-          const parsed = JSON.parse(result || "{}")
-          if (parsed.error) {
-            console.error("[FaceMatch] Failed to cleanup sessions:", parsed.error)
-          } else {
-            console.log("[FaceMatch] Sessions cleaned up successfully")
-          }
-        })
-        .catch((e) => {
-          console.error("[FaceMatch] Error cleaning up sessions:", e)
-        })
+      cancelled = true
+    }
+  }, [modelAttempt])
+
+  useEffect(() => {
+    return () => {
+      isUnmountedRef.current = true
+      closeFaceMatchSessions().catch((e) => {
+        console.error("[FaceMatch] Error cleaning up sessions:", e)
+      })
     }
   }, [])
 
   // Set up timeout check interval
   useEffect(() => {
-    // Reset last match time when component mounts
+    if (!modelPaths) return
     lastMatchTimeRef.current = Date.now()
 
     // Set up interval to check for timeout
@@ -668,48 +740,61 @@ export default function FaceMatch({
         timeoutCheckIntervalRef.current = null
       }
     }
-  }, [showTimeoutModal])
+  }, [showTimeoutModal, modelPaths])
 
-  // Analyze the selected bundled passport photo and cache its embedding
+  // Analyze the reference photo and cache its embedding
   useEffect(() => {
     let isMounted = true
     ;(async () => {
       try {
-        if (passport && passport.originalPhoto) {
+        if (modelPaths && referencePhoto) {
           // Use decoupled approach: detection first, then embedding
-          const detectionJson = await analyzeFaceDetectionFromUri(passport.originalPhoto)
+          const detectionJson = await analyzeFaceDetectionFromUri(
+            referencePhoto,
+            modelPaths.detector,
+          )
           const detection = JSON.parse(detectionJson || "{}") as FaceDetectionResponse
 
+          if (detection?.error && detection.error !== "no_face_found") {
+            throw new Error(`reference_detection_error: ${detection.error}`)
+          }
           if (!detection?.landmarks || detection.landmarks.length !== 5) {
             throw new Error("reference_no_face_detected")
           }
           const embeddingJson = await analyzeFaceEmbeddingFromUri(
-            passport.originalPhoto,
+            referencePhoto,
             detection.landmarks,
+            modelPaths.recognition,
           )
           const embeddingResult = JSON.parse(embeddingJson || "{}") as FaceEmbeddingResponse
 
           if (embeddingResult?.embedding && Array.isArray(embeddingResult.embedding)) {
             if (isMounted) setReferenceEmbedding(embeddingResult.embedding as Faceprint)
-          } else if ((embeddingResult as any).error) {
-            throw new Error(`reference_analyze_error: ${(embeddingResult as any).error}`)
+          } else if (embeddingResult.error) {
+            throw new Error(`reference_analyze_error: ${embeddingResult.error}`)
           } else {
             throw new Error("reference_analyze_missing_embedding")
           }
+        } else if (modelPaths) {
+          throw new Error("reference_photo_missing")
         }
-      } catch (e: any) {
-        const message = String(e?.message ?? e)
-        console.error("FaceMatch failed to load reference embedding", message)
+      } catch (error) {
+        if (!isMounted) return
+        reportAnalysisError("reference", error)
+        // Stops the camera and the timeout until the user tries again
+        setModelPaths(null)
+        setModelError("reference_failed")
       }
     })()
     return () => {
       isMounted = false
     }
-  }, [passport])
+  }, [referencePhoto, modelPaths])
 
   useEffect(() => {
     if (!permission) return
     if (!permission.granted) return
+    if (!modelPaths) return
 
     let isMounted = true
 
@@ -775,13 +860,16 @@ export default function FaceMatch({
         console.log(
           `[FM] Capture #${captureCountRef.current} - Calling analyzeFaceDetectionFromUri (fast path)...`,
         )
-        const detectionJson = await analyzeFaceDetectionFromUri(sourceUri)
+        const detectionJson = await analyzeFaceDetectionFromUri(sourceUri, modelPaths.detector)
         const detectionTime = Date.now() - detectionStart
         console.log(`[FM] Detection returned in ${detectionTime}ms: ${detectionJson}`)
 
         if (isMounted) {
           try {
             const detection = JSON.parse(detectionJson || "{}") as FaceDetectionResponse
+            if (detection?.error && detection.error !== "no_face_found") {
+              throw new Error(detection.error)
+            }
             if (!detection?.landmarks || detection.landmarks.length !== 5) {
               console.log("[FM] No face detected")
               updateCosineScore(null)
@@ -868,7 +956,7 @@ export default function FaceMatch({
                   isRunning: true,
                 })
               }
-              analyzeFaceEmbeddingFromUri(sourceUri, detection.landmarks)
+              analyzeFaceEmbeddingFromUri(sourceUri, detection.landmarks, modelPaths.recognition)
                 .then((embeddingJson) => {
                   const embeddingTime = Date.now() - embeddingStart
                   console.log(`[FM] Embedding completed in ${embeddingTime}ms: ${embeddingJson}`)
@@ -885,9 +973,11 @@ export default function FaceMatch({
                   if (!isMounted) return
 
                   const embeddingResult = JSON.parse(embeddingJson || "{}") as FaceEmbeddingResponse
+                  if (embeddingResult?.error) {
+                    throw new Error(embeddingResult.error)
+                  }
                   if (!embeddingResult?.embedding || !Array.isArray(embeddingResult.embedding)) {
-                    console.log("[FM] No embedding generated")
-                    return
+                    throw new Error("missing_embedding")
                   }
 
                   // Atomic state update with full analysis data
@@ -899,7 +989,7 @@ export default function FaceMatch({
                   })
                 })
                 .catch((e) => {
-                  console.log("[FM] Error generating embedding:", e)
+                  if (isMounted) reportAnalysisError("embedding", e)
                 })
             } else {
               console.log(`[FM] Skipping embedding (throttled - frame ${captureCountRef.current})`)
@@ -908,10 +998,9 @@ export default function FaceMatch({
             // Return immediately - don't wait for embedding to complete
 
             // Return immediately - don't wait for embedding to complete
-          } catch (_e) {
-            console.log("[FM] Error parsing detection:", _e)
+          } catch (error) {
+            reportAnalysisError("detection", error)
             updateCosineScore(null)
-            setLiveDetection(null)
             setLiveDetection(null)
             setLiveAnalysis(null)
             setFaceDetected(false)
@@ -919,18 +1008,14 @@ export default function FaceMatch({
         }
       } catch (err: any) {
         const message = String(err?.message ?? err)
-        if (
-          message.includes("Camera is not ready yet") ||
-          message.includes("Image could not be captured")
-        ) {
+        // The camera has not shown its first frame yet. Same message on iOS and Android.
+        if (message.includes("Failed to take a Snapshot of the Preview View")) {
           // Ignore transient startup capture errors
           console.warn(`Transient capture issue; ignoring: ${message}`)
-        } else {
-          console.warn(`Error:`, err)
-          // if (isMounted) setErrMsg(message)
+        } else if (isMounted) {
+          reportAnalysisError("capture", err)
         }
         updateCosineScore(null)
-        setLiveDetection(null)
         setLiveDetection(null)
         setLiveAnalysis(null)
         await new Promise((resolve) => setTimeout(resolve, 500))
@@ -953,7 +1038,7 @@ export default function FaceMatch({
       }
       runningRef.current = false
     }
-  }, [permission?.granted, referenceEmbedding])
+  }, [permission?.granted, referenceEmbedding, modelPaths])
 
   // Compute cosine similarity when both embeddings are available
   useEffect(() => {
@@ -984,7 +1069,7 @@ export default function FaceMatch({
       duration: 0,
       useNativeDriver: true,
     }).start()
-  }, [passport])
+  }, [referencePhoto])
 
   // Animate frame shape when face is detected
   useEffect(() => {
@@ -1033,12 +1118,57 @@ export default function FaceMatch({
   if (!permission) return <View style={styles.container} />
   if (!permission.granted) {
     return (
-      <View style={styles.centered}>
-        <Text style={styles.permissionText}>{t("facematch.permissionText")}</Text>
-        <Pressable onPress={requestPermission} style={styles.button}>
-          <Text style={styles.buttonText}>{t("facematch.grantPermission")}</Text>
-        </Pressable>
-      </View>
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.container}>
+          <CloseButton onPress={handleCancel} style={styles.closeButton} />
+          <View style={styles.messageContainer}>
+            <Text style={styles.messageText}>{t("facematch.permissionText")}</Text>
+            <Pressable onPress={requestPermission} style={styles.button}>
+              <Text style={styles.buttonText}>{t("facematch.grantPermission")}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </SafeAreaView>
+    )
+  }
+
+  if (modelError || !modelsOnDisk) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.container}>
+          <CloseButton onPress={handleCancel} style={styles.closeButton} />
+          <View style={styles.messageContainer}>
+            {modelError ? (
+              <>
+                <Text style={styles.messageText}>
+                  {t(MODEL_ERROR_TEXT[modelError], { size: FACEMATCH_MODELS_MB })}
+                </Text>
+                <Pressable onPress={() => setModelAttempt((n) => n + 1)} style={styles.button}>
+                  <Text style={styles.buttonText}>{t("tryAgain")}</Text>
+                </Pressable>
+              </>
+            ) : modelsOnDisk === false ? (
+              <>
+                <Text style={styles.downloadTitle}>{t("facematch.download.title")}</Text>
+                <HorizontalProgress progress={modelProgress * 100} />
+                <Text style={styles.messageText}>
+                  {t("facematch.download.description", { size: FACEMATCH_MODELS_MB })}
+                </Text>
+                {isDownloadStalled && (
+                  <>
+                    <Text style={styles.messageText}>{t("waitingForNetwork")}</Text>
+                    <Pressable onPress={retryDownload} style={styles.button}>
+                      <Text style={styles.buttonText}>{t("tryAgain")}</Text>
+                    </Pressable>
+                  </>
+                )}
+              </>
+            ) : (
+              <ActivityIndicator size="large" color="#F4D8A0" />
+            )}
+          </View>
+        </View>
+      </SafeAreaView>
     )
   }
 
@@ -1066,7 +1196,7 @@ export default function FaceMatch({
         buttonText2={t("close")}
       />
       <View style={styles.container}>
-        <CloseButton onPress={handleCancel} style={styles.closeButton} />
+        {!isCompleted && <CloseButton onPress={handleCancel} style={styles.closeButton} />}
         <View
           style={{
             width: ringSize,
@@ -1107,6 +1237,11 @@ export default function FaceMatch({
                   <FaceMatchCamera
                     cameraRef={cameraRef}
                     onReadyChange={handleReadyChange}
+                    onError={(error) => {
+                      if (!isSelfRecoveringCameraError(error)) {
+                        void reportError(createCameraError(error, "facematch"), null, passport)
+                      }
+                    }}
                     width={frameSize}
                     height={frameSize}
                     scale={1.1}
@@ -1378,20 +1513,28 @@ const styles = StyleSheet.create({
     letterSpacing: 0.1,
     opacity: 0.9,
   },
-  centered: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#fff",
-  },
   textCentered: {
     alignItems: "center",
     justifyContent: "center",
   },
-  permissionText: {
-    color: "#000",
+  messageContainer: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 32,
+    gap: 24,
+  },
+  downloadTitle: {
+    color: "#FBFBFB",
+    fontSize: 20,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  messageText: {
+    color: "#E7E7E7",
     fontSize: 16,
-    marginBottom: 12,
+    lineHeight: 22,
+    textAlign: "center",
   },
   button: {
     paddingHorizontal: 16,

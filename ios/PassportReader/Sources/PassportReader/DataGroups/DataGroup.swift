@@ -35,6 +35,9 @@ public class DataGroup {
         }
 
         if binToHex(data[pos]) & 0x0F == 0x0F {
+            guard data.count > pos + 1 else {
+                throw PassportReaderError.TagNotValid
+            }
             tag = Int(binToHex(data[pos..<pos+2]))
             pos += 2
         } else {
@@ -45,6 +48,9 @@ public class DataGroup {
     }
 
     func getNextLength() throws -> Int  {
+        guard data.count > pos else {
+            throw PassportReaderError.CannotDecodeASN1Length
+        }
         let end = pos+4 < data.count ? pos+4 : data.count
         let (len, lenOffset) = try asn1Length([UInt8](data[pos..<end]))
         pos += lenOffset
@@ -53,6 +59,9 @@ public class DataGroup {
 
     func getNextValue() throws -> [UInt8] {
         let length = try getNextLength()
+        guard length <= data.count - pos else {
+            throw PassportReaderError.InvalidASN1Value
+        }
         let value = [UInt8](data[pos ..< pos+length])
         pos += length
         return value

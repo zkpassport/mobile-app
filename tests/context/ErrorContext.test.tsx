@@ -108,6 +108,8 @@ describe("ErrorProvider", () => {
 
   beforeAll(async () => {
     jest.spyOn(storage, "getItem")
+    // Only a release build sends reports on its own
+    ;(global as any).__DEV__ = false
   })
   beforeEach(async () => {
     jest.clearAllMocks()

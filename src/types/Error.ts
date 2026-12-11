@@ -22,6 +22,10 @@ export enum ErrorType {
   COMMITMENT_MISMATCH = "COMMITMENT_MISMATCH",
   SANCTIONS_FAILED = "SANCTIONS_FAILED",
   SDK_VERSION_NOT_SUPPORTED = "SDK_VERSION_NOT_SUPPORTED",
+  DEVICE_MEMORY_TOO_LOW = "DEVICE_MEMORY_TOO_LOW",
+  DOWNLOAD_ERROR = "DOWNLOAD_ERROR",
+  SAVED_IDS_UNREADABLE = "SAVED_IDS_UNREADABLE",
+  CAMERA_ERROR = "CAMERA_ERROR",
 }
 
 export type ErrorSubType =
@@ -72,7 +76,7 @@ export enum NFCScanErrorSubType {
 // MRZ Read Error Subtypes
 export enum MRZReadErrorSubType {
   SCAN_FAILED = "SCAN_FAILED",
-  CHECKSUM_ERROR = "CHECKSUM_ERROR",
+  KEY_REFUSED_BY_CHIP = "KEY_REFUSED_BY_CHIP",
   MANUAL_ENTRY_FAILED = "MANUAL_ENTRY_FAILED",
   PARSING_ERROR = "PARSING_ERROR",
   TIMEOUT = "TIMEOUT",
@@ -86,6 +90,7 @@ export enum WebSocketErrorSubType {
   BRIDGE_ERROR = "BRIDGE_ERROR",
   DOMAIN_VERIFICATION_FAILED = "DOMAIN_VERIFICATION_FAILED",
   DOMAIN_VERIFICATION_TIMEOUT = "DOMAIN_VERIFICATION_TIMEOUT",
+  DOMAIN_VERIFICATION_LOOKUP_FAILED = "DOMAIN_VERIFICATION_LOOKUP_FAILED",
   INVALID_PARAMETERS = "INVALID_PARAMETERS",
 }
 
@@ -162,10 +167,10 @@ export interface FaceMatchMetrics {
   roll_max?: number
   sample_count?: number
   mode?: "regular" | "strict"
-  completed?: boolean
 }
 
 export interface ErrorLog {
+  error_id?: string
   device_uuid?: string
   success?: string
   error_type?: ErrorType | EventType | Error
@@ -227,6 +232,7 @@ export interface ErrorContextType {
   showErrorOverlay: boolean
   setShowErrorOverlay: (show: boolean) => void
   hasErrorReportingConsent: boolean | null
+  isErrorReportingConsentAsked: boolean | null
   setErrorReportingConsent: (consent: boolean) => Promise<void>
   showAutoErrorReportModal: boolean
   setShowAutoErrorReportModal: (show: boolean) => void
@@ -352,6 +358,9 @@ export class CircuitError extends ZKPassportError {
       error_details?: any
       operation_timing?: OperationTiming
       facematch_metadata?: any
+      chain_id?: number
+      certificate_root?: string
+      dev_mode?: boolean
     },
     options?: ZKPassportErrorOptions,
   ) {
@@ -380,15 +389,22 @@ export class NFCScanError extends ZKPassportError {
   }
 }
 
+export type MrzKeyField = "documentNumber" | "dateOfBirth" | "dateOfExpiry"
+
+export type MrzInputMethod = "camera" | "camera_edited" | "manual"
+
 export class MRZReadError extends ZKPassportError {
   constructor(
     message: string,
     errorSubType: MRZReadErrorSubType,
     context: {
-      input_method?: "camera" | "manual"
+      input_method?: MrzInputMethod
+      edited_fields?: MrzKeyField[]
       document_type?: string
       document_country?: string
-      checksum_errors?: string[]
+      keys_tried?: number
+      error_class?: string
+      phase?: string
       operation_timing?: OperationTiming
     },
     options?: ZKPassportErrorOptions,
