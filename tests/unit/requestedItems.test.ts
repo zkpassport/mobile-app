@@ -11,18 +11,18 @@ const passport = PASSPORTS.john
 const t = ((key: string, values?: Record<string, unknown>) =>
   values ? `${key} ${JSON.stringify(values)}` : key) as unknown as TFunction
 
-function build(query: Query, resultsKnown = false) {
+function build(query: Query, resultsKnown = false, id = passport) {
   const sanctionsAndFaceMatchPassed = true
   return buildRequestedItems({
     query,
     result: getPassportFieldsFromQuery(
       query,
-      passport,
+      id,
       sanctionsAndFaceMatchPassed,
       sanctionsAndFaceMatchPassed,
     ),
     t,
-    passport,
+    passport: id,
     resultsKnown,
   })
 }
@@ -102,6 +102,25 @@ describe("buildRequestedItems", () => {
     const items = build({ birthdate: { gte: noonOnBirthdate, lte: noonOnBirthdate } })
 
     expect(items.checks.map((check) => check.status)).toEqual(["met", "met"])
+  })
+
+  it("names a shared country the ISO table doesn't know", () => {
+    const sharedNationality = (nationality: string) =>
+      build({ nationality: { disclose: true } }, false, { ...passport, nationality }).shared[0]
+        .value
+    const sharedIssuer = (issuer: string) =>
+      build({ issuing_country: { disclose: true } }, false, {
+        ...passport,
+        mrz: `${passport.mrz.slice(0, 2)}${issuer}${passport.mrz.slice(5)}`,
+      }).shared[0].value
+
+    // A camera-read German ID keeps its nationality without the MRZ's "<" fillers
+    expect(sharedNationality("D")).toBe("Germany")
+    expect(sharedNationality("RKS")).toBe("Kosovo")
+    expect(sharedNationality("XXA")).toBe("XXA")
+    expect(sharedNationality("GBD")).toBe("GBD")
+    expect(sharedIssuer("RKS")).toBe("Kosovo")
+    expect(sharedIssuer("EUE")).toBe("EUE")
   })
 
   it("folds the first and last name into a shared full name", () => {

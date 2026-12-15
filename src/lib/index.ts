@@ -307,8 +307,16 @@ export function getErrorMessage(error: any) {
   return JSON.stringify(error)
 }
 
-export function getCountryName(alpha3: string) {
-  return countryCodeAlpha3ToName(alpha3)
+/** MRZ codes the ISO name table files under another: Germany's one letter, and Kosovo */
+const COUNTRY_NAME_ALIASES: Record<string, string> = { D: "DEU", RKS: "XKX" }
+
+/**
+ * The name of the country an MRZ code stands for, or the code itself where ISO has none, as for
+ * the nationality categories (XXA stateless, GBD) and the UN and EU bodies (UNA, EUE)
+ */
+export function getCountryName(alpha3: string): string {
+  const code = alpha3.replaceAll("<", "")
+  return countryCodeAlpha3ToName(COUNTRY_NAME_ALIASES[code] ?? code) ?? code
 }
 
 export function getGender(gender: string) {
